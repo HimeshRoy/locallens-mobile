@@ -1,30 +1,36 @@
-import { Heart, X } from "lucide-react-native";
+import { useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "expo-router";
+import { Heart, MapPin, X } from "lucide-react-native";
 import {
   ActivityIndicator,
   Image,
   Pressable,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
 
-import { useMyFavorites } from "../../hooks/useMyFavorites";
+import { useAppTheme } from "@/hooks/use-theme";
 import { favoriteApi } from "../../api/favorites.api";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMyFavorites } from "../../hooks/useMyFavorites";
+
+const GAP = 2;
 
 export default function SavedTab() {
+  const router = useRouter();
+  const { colors } = useAppTheme();
+  const { width } = useWindowDimensions();
   const { data, isLoading } = useMyFavorites();
   const queryClient = useQueryClient();
 
   const favorites = data?.data ?? [];
+  const tileSize = Math.floor((width - GAP * 2) / 3);
 
   const handleRemove = async (placeId: string) => {
     try {
       await favoriteApi.remove(placeId);
-
-      queryClient.invalidateQueries({
-        queryKey: ["my-favorites"],
-      });
+      queryClient.invalidateQueries({ queryKey: ["my-favorites"] });
     } catch (error: any) {
       console.log(
         "Remove Favorite Error:",
@@ -36,8 +42,8 @@ export default function SavedTab() {
   if (isLoading) {
     return (
       <View style={styles.center}>
-        <ActivityIndicator size="small" />
-        <Text style={styles.loadingText}>
+        <ActivityIndicator size="small" color={colors.textMuted} />
+        <Text style={[styles.loadingText, { color: colors.textMuted }]}>
           Loading saved places...
         </Text>
       </View>
@@ -47,18 +53,19 @@ export default function SavedTab() {
   if (!favorites.length) {
     return (
       <View style={styles.empty}>
-        <Heart
-          size={30}
-          strokeWidth={1.5}
-          color="#a1a1aa"
-        />
-
-        <Text style={styles.emptyTitle}>
+        <View
+          style={[
+            styles.emptyIcon,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}
+        >
+          <Heart size={24} strokeWidth={1.6} color={colors.iconMuted} />
+        </View>
+        <Text style={[styles.emptyTitle, { color: colors.text }]}>
           No saved places yet
         </Text>
-
-        <Text style={styles.emptyText}>
-          Places you save will appear here.
+        <Text style={[styles.emptyText, { color: colors.textMuted }]}>
+          Places you like or save will appear here.
         </Text>
       </View>
     );
@@ -70,34 +77,39 @@ export default function SavedTab() {
         const place = favorite.place;
 
         return (
-          <View
+          <Pressable
             key={favorite.id}
-            style={styles.card}
+            onPress={() => {
+              if (place?.slug) {
+                router.push(`/places/${place.slug}` as any);
+              }
+            }}
+            style={({ pressed }) => [
+              styles.card,
+              {
+                width: tileSize,
+                height: tileSize,
+                backgroundColor: colors.surface,
+              },
+              pressed && styles.cardPressed,
+            ]}
           >
-            <Image
-              source={{
-                uri:
-                  place?.coverImage ||
-                  "https://placehold.co/400x400/e4e4e7/71717a?text=No+Image",
-              }}
-              style={styles.image}
-            />
+            {place?.coverImage ? (
+              <Image source={{ uri: place.coverImage }} style={styles.image} />
+            ) : (
+              <View style={styles.fallbackCover}>
+                <MapPin size={24} strokeWidth={1.6} color={colors.iconMuted} />
+              </View>
+            )}
 
             <View style={styles.overlay} />
 
             <View style={styles.info}>
-              <Text
-                style={styles.placeName}
-                numberOfLines={1}
-              >
+              <Text style={styles.placeName} numberOfLines={1}>
                 {place?.name}
               </Text>
-
               {place?.city ? (
-                <Text
-                  style={styles.city}
-                  numberOfLines={1}
-                >
+                <Text style={styles.city} numberOfLines={1}>
                   {place.city}
                   {place.state ? `, ${place.state}` : ""}
                 </Text>
@@ -105,16 +117,17 @@ export default function SavedTab() {
             </View>
 
             <Pressable
-              onPress={() => handleRemove(place.id)}
+              onPress={(event) => {
+                event.stopPropagation();
+                if (place?.id) handleRemove(place.id);
+              }}
+              hitSlop={6}
+              accessibilityLabel="Remove from saved"
               style={styles.removeButton}
             >
-              <X
-                size={16}
-                strokeWidth={2}
-                color="#ffffff"
-              />
+              <X size={14} strokeWidth={2.2} color="#FFFFFF" />
             </Pressable>
-          </View>
+          </Pressable>
         );
       })}
     </View>
@@ -125,94 +138,94 @@ const styles = StyleSheet.create({
   grid: {
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 4,
-    paddingTop: 6,
-    paddingBottom: 120,
+    gap: GAP,
+    paddingTop: GAP,
+    paddingBottom: 32,
   },
-
   card: {
-    width: "32.4%",
-    aspectRatio: 1,
     overflow: "hidden",
-    borderRadius: 14,
-    backgroundColor: "#f4f4f5",
+    position: "relative",
   },
-
+  cardPressed: {
+    opacity: 0.82,
+  },
   image: {
     width: "100%",
     height: "100%",
+    resizeMode: "cover",
   },
-
+  fallbackCover: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingBottom: 18,
+  },
   overlay: {
     position: "absolute",
     left: 0,
     right: 0,
     bottom: 0,
-    height: "55%",
-    backgroundColor: "rgba(0,0,0,0.35)",
+    height: "56%",
+    backgroundColor: "rgba(0, 0, 0, 0.48)",
   },
-
   info: {
     position: "absolute",
     left: 8,
     right: 8,
     bottom: 8,
   },
-
   placeName: {
     fontSize: 12,
-    fontWeight: "600",
-    color: "#ffffff",
+    fontWeight: "700",
+    color: "#FFFFFF",
   },
-
   city: {
-    marginTop: 2,
-    fontSize: 9,
-    color: "#e4e4e7",
+    marginTop: 1,
+    fontSize: 10,
+    color: "rgba(255, 255, 255, 0.82)",
   },
-
   removeButton: {
     position: "absolute",
-    top: 7,
-    right: 7,
-    width: 28,
-    height: 28,
+    top: 6,
+    right: 6,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 999,
-    backgroundColor: "rgba(0,0,0,0.55)",
+    backgroundColor: "rgba(0, 0, 0, 0.6)",
   },
-
   center: {
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: 40,
+    paddingVertical: 44,
   },
-
   loadingText: {
     marginTop: 8,
     fontSize: 12,
-    color: "#71717a",
   },
-
   empty: {
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 30,
-    paddingVertical: 60,
+    paddingHorizontal: 32,
+    paddingVertical: 56,
   },
-
+  emptyIcon: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   emptyTitle: {
-    marginTop: 12,
+    marginTop: 14,
     fontSize: 16,
-    fontWeight: "600",
-    color: "#18181b",
+    fontWeight: "700",
   },
-
   emptyText: {
     marginTop: 5,
     fontSize: 13,
-    color: "#71717a",
     textAlign: "center",
   },
 });

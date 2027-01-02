@@ -1,9 +1,38 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Camera,
+  Map as MapLibreMap,
+  Marker,
+  type CameraRef,
+} from "@maplibre/maplibre-react-native";
+import * as Location from "expo-location";
+import { router } from "expo-router";
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  BadgeCheck,
+  ChevronLeft,
+  ChevronRight,
+  Compass,
+  List,
+  LocateFixed,
+  MapPin,
+  Navigation,
+  RefreshCw,
+  Search,
+  Star,
+  X,
+} from "lucide-react-native";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
+  Animated,
+  Easing,
   Image,
+  Keyboard,
+  Modal,
+  Platform,
   Pressable,
-  RefreshControl,
   ScrollView,
   StatusBar,
   StyleSheet,
@@ -11,26 +40,16 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { router } from "expo-router";
-import {
-  Camera,
-  Map,
-  Marker,
-} from "@maplibre/maplibre-react-native";
-import {
-  ExternalLink,
-  MapPin,
-  Navigation,
-  Search,
-  Star,
-  X,
-} from "lucide-react-native";
-import {
-  SafeAreaView,
-  useSafeAreaInsets,
-} from "react-native-safe-area-context";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { placesApi } from "@/api/places.api";
+import DirectionsMap from "@/components/place/DirectionsMap";
+import { useAppTheme } from "@/hooks/use-theme";
+
+const BRAND_BLUE = "#1D4ED8";
+const STAR_YELLOW = "#F59E0B";
+const MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty";
+const DEFAULT_CENTER: [number, number] = [78.9629, 20.5937];
 
 interface Place {
   id: string;
@@ -54,43 +73,79 @@ interface Place {
   } | null;
 }
 
-const MAP_STYLE =
-  "https://tiles.openfreemap.org/styles/liberty";
+interface UserCoords {
+  latitude: number;
+  longitude: number;
+}
 
-const DEFAULT_CENTER: [number, number] = [
-  78.9629,
-  20.5937,
-];
+type ListSort = "nearest" | "rating";
 
-const categoryColors: Record<string, string> = {
-  cafe: "#f59e0b",
-  restaurant: "#ef4444",
-  hotel: "#8b5cf6",
-  shopping: "#ec4899",
-  park: "#22c55e",
-  tourist: "#0ea5e9",
-  entertainment: "#f97316",
+const CATEGORY_COLORS: Record<string, string> = {
+  cafe: "#D97706",
+  restaurant: "#DC2626",
+  hotel: "#7C3AED",
+  shopping: "#DB2777",
+  park: "#16A34A",
+  tourist: "#0284C7",
+  entertainment: "#EA580C",
+};
+
+const getDistanceKm = (
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number,
+) => {
+  const R = 6371;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+};
+
+const formatDistanceKm = (km: number | null) => {
+  if (km == null || !Number.isFinite(km)) return null;
+  if (km < 1) return `${Math.round(km * 1000)} m`;
+  return `${km.toFixed(1)} km`;
 };
 
 export default function ExploreMap() {
   const insets = useSafeAreaInsets();
+  const { colors, isDark } = useAppTheme();
+
+  const cameraRef = useRef<CameraRef>(null);
+  const hasFittedInitialRef = useRef(false);
 
   const [places, setPlaces] = useState<Place[]>([]);
-  const [selectedPlace, setSelectedPlace] =
-    useState<Place | null>(null);
+  const [selectedPlace, setSelectedPlace] = useState<Place | null>(null);
+  const [directionsPlace, setDirectionsPlace] = useState<Place | null>(null);
+  const [userCoords, setUserCoords] = useState<UserCoords | null>(null);
 
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] =
-    useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [locating, setLocating] = useState(false);
   const [error, setError] = useState("");
 
   const [search, setSearch] = useState("");
-  const [activeCategory, setActiveCategory] =
-    useState("All");
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [activeCategory, setActiveCategory] = useState("All");
+  const [listVisible, setListVisible] = useState(false);
+  const [listSort, setListSort] = useState<ListSort>("rating");
 
-  const loadPlaces = useCallback(async () => {
+  const cardAnim = useRef(new Animated.Value(0)).current;
+
+  const accentBg = isDark ? "#FFFFFF" : BRAND_BLUE;
+  const accentFg = isDark ? "#0A0A0A" : "#FFFFFF";
+  const topOffset = Math.max(insets.top, 12) + 4;
+  const bottomOffset = Math.max(insets.bottom, 14);
+
+  const loadPlaces = useCallback(async (isRefresh = false) => {
     try {
       setError("");
+      if (isRefresh) setRefreshing(true);
 
       const response = await placesApi.getAll({
         page: 1,
@@ -98,41 +153,30 @@ export default function ExploreMap() {
       });
 
       const data = response?.data;
-
-      const validPlaces: Place[] =
-        Array.isArray(data)
-          ? data.filter((place: Place) => {
-              const latitude = Number(
-                place.latitude,
-              );
-
-              const longitude = Number(
-                place.longitude,
-              );
-
-              return (
-                Number.isFinite(latitude) &&
-                Number.isFinite(longitude) &&
-                latitude >= -90 &&
-                latitude <= 90 &&
-                longitude >= -180 &&
-                longitude <= 180
-              );
-            })
-          : [];
+      const validPlaces: Place[] = Array.isArray(data)
+        ? data.filter((place: Place) => {
+            const lat = Number(place.latitude);
+            const lng = Number(place.longitude);
+            return (
+              Number.isFinite(lat) &&
+              Number.isFinite(lng) &&
+              lat >= -90 &&
+              lat <= 90 &&
+              lng >= -180 &&
+              lng <= 180
+            );
+          })
+        : [];
 
       setPlaces(validPlaces);
     } catch (err: any) {
       console.log(
         "Explore map places error:",
-        err?.response?.data ||
-          err?.message ||
-          err,
+        err?.response?.data || err?.message || err,
       );
-
       setError(
         err?.response?.data?.message ||
-          "Unable to load places. Please try again.",
+          "Unable to load places right now. Check your connection.",
       );
     } finally {
       setLoading(false);
@@ -140,1049 +184,1685 @@ export default function ExploreMap() {
     }
   }, []);
 
+  // Silently fetch user location if permission was already granted
   useEffect(() => {
-    loadPlaces();
-  }, [loadPlaces]);
+    let mounted = true;
+    const initSilentLocation = async () => {
+      try {
+        const perm = await Location.getForegroundPermissionsAsync();
+        if (perm.status !== "granted") return;
 
-  const handleRefresh = async () => {
-    setRefreshing(true);
-    await loadPlaces();
-  };
+        const pos = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.Balanced,
+        });
+        if (mounted) {
+          setUserCoords({
+            latitude: pos.coords.latitude,
+            longitude: pos.coords.longitude,
+          });
+          setListSort("nearest");
+        }
+      } catch {
+        // Optional silent prefetch
+      }
+    };
+
+    loadPlaces(false);
+    initSilentLocation();
+
+    return () => {
+      mounted = false;
+    };
+  }, [loadPlaces]);
 
   const categories = useMemo(() => {
     const unique = new Set<string>();
-
     places.forEach((place) => {
-      if (place.category?.name) {
-        unique.add(place.category.name);
-      }
+      if (place.category?.name) unique.add(place.category.name);
     });
-
-    return [
-      "All",
-      ...Array.from(unique),
-    ];
+    return ["All", ...Array.from(unique)];
   }, [places]);
 
   const filteredPlaces = useMemo(() => {
-    const query =
-      search.trim().toLowerCase();
+    const query = search.trim().toLowerCase();
 
     return places.filter((place) => {
       const matchesSearch =
         !query ||
-        place.name
-          ?.toLowerCase()
-          .includes(query) ||
-        place.city
-          ?.toLowerCase()
-          .includes(query) ||
-        place.state
-          ?.toLowerCase()
-          .includes(query) ||
-        place.category?.name
-          ?.toLowerCase()
-          .includes(query);
+        place.name?.toLowerCase().includes(query) ||
+        place.city?.toLowerCase().includes(query) ||
+        place.state?.toLowerCase().includes(query) ||
+        place.category?.name?.toLowerCase().includes(query);
 
       const matchesCategory =
         activeCategory === "All" ||
-        place.category?.name
-          ?.toLowerCase() ===
-          activeCategory.toLowerCase();
+        place.category?.name?.toLowerCase() === activeCategory.toLowerCase();
 
-      return (
-        matchesSearch &&
-        matchesCategory
-      );
+      return matchesSearch && matchesCategory;
     });
-  }, [
-    places,
-    search,
-    activeCategory,
-  ]);
+  }, [places, search, activeCategory]);
 
-  const mapCenter =
-    useMemo<[number, number]>(() => {
-      if (!filteredPlaces.length) {
-        return DEFAULT_CENTER;
+  const sortedPlaces = useMemo(() => {
+    const copy = [...filteredPlaces];
+    if (listSort === "nearest" && userCoords) {
+      return copy.sort((a, b) => {
+        const da = getDistanceKm(
+          userCoords.latitude,
+          userCoords.longitude,
+          Number(a.latitude),
+          Number(a.longitude),
+        );
+        const db = getDistanceKm(
+          userCoords.latitude,
+          userCoords.longitude,
+          Number(b.latitude),
+          Number(b.longitude),
+        );
+        return da - db;
+      });
+    }
+    return copy.sort((a, b) => {
+      const ra = Number(a.averageRating ?? 0);
+      const rb = Number(b.averageRating ?? 0);
+      if (rb !== ra) return rb - ra;
+      return Number(b.totalReviews ?? 0) - Number(a.totalReviews ?? 0);
+    });
+  }, [filteredPlaces, listSort, userCoords]);
+
+  // Clear selection if current filter hides the selected place
+  useEffect(() => {
+    if (
+      selectedPlace &&
+      !filteredPlaces.some((p) => p.id === selectedPlace.id)
+    ) {
+      setSelectedPlace(null);
+    }
+  }, [filteredPlaces, selectedPlace]);
+
+  // Animate preview card entrance on selection
+  useEffect(() => {
+    if (!selectedPlace) {
+      cardAnim.setValue(0);
+      return;
+    }
+    cardAnim.setValue(0);
+    Animated.timing(cardAnim, {
+      toValue: 1,
+      duration: 210,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [selectedPlace?.id, cardAnim]);
+
+  const fitPlacesInView = useCallback((list: Place[]) => {
+    const cam = cameraRef.current as any;
+    if (!cam || !list.length) return;
+
+    if (list.length === 1) {
+      cam.flyTo?.({
+        center: [Number(list[0].longitude), Number(list[0].latitude)],
+        zoom: 13.5,
+        duration: 650,
+      });
+      return;
+    }
+
+    let minLng = Number(list[0].longitude);
+    let maxLng = minLng;
+    let minLat = Number(list[0].latitude);
+    let maxLat = minLat;
+
+    for (const p of list) {
+      const lng = Number(p.longitude);
+      const lat = Number(p.latitude);
+      if (lng < minLng) minLng = lng;
+      if (lng > maxLng) maxLng = lng;
+      if (lat < minLat) minLat = lat;
+      if (lat > maxLat) maxLat = lat;
+    }
+
+    if (typeof cam.fitBounds === "function") {
+      cam.fitBounds([minLng, minLat], [maxLng, maxLat], [150, 48, 200, 48], 700);
+    } else {
+      cam.flyTo?.({
+        center: [(minLng + maxLng) / 2, (minLat + maxLat) / 2],
+        zoom: 6,
+        duration: 700,
+      });
+    }
+  }, []);
+
+  // Auto-fit once initial places load
+  useEffect(() => {
+    if (!loading && filteredPlaces.length > 0 && !hasFittedInitialRef.current) {
+      hasFittedInitialRef.current = true;
+      const timer = setTimeout(() => fitPlacesInView(filteredPlaces), 220);
+      return () => clearTimeout(timer);
+    }
+  }, [loading, filteredPlaces, fitPlacesInView]);
+
+  const focusPlace = (place: Place) => {
+    Keyboard.dismiss();
+    setSelectedPlace(place);
+    cameraRef.current?.flyTo({
+      center: [Number(place.longitude), Number(place.latitude)],
+      zoom: 14.5,
+      duration: 600,
+    });
+  };
+
+  const handleLocateMe = async () => {
+    if (locating) return;
+    try {
+      setLocating(true);
+      const perm = await Location.requestForegroundPermissionsAsync();
+      if (perm.status !== "granted") {
+        Alert.alert(
+          "Location Permission",
+          "Allow location access to find places near you.",
+        );
+        return;
       }
 
-      const first =
-        filteredPlaces[0];
+      const pos = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.High,
+      });
 
-      return [
-        Number(first.longitude),
-        Number(first.latitude),
-      ];
-    }, [filteredPlaces]);
+      const coords = {
+        latitude: pos.coords.latitude,
+        longitude: pos.coords.longitude,
+      };
+      setUserCoords(coords);
+      setListSort("nearest");
 
-  const getCategoryColor = (
-    place: Place,
-  ) => {
-    const category =
-      place.category?.slug?.toLowerCase() ||
-      "";
-
-    return (
-      categoryColors[category] ||
-      "#2563eb"
-    );
+      cameraRef.current?.flyTo({
+        center: [coords.longitude, coords.latitude],
+        zoom: 13.5,
+        duration: 700,
+      });
+    } catch {
+      Alert.alert("Location Error", "Unable to get your current position.");
+    } finally {
+      setLocating(false);
+    }
   };
 
-  const openPlace = (
-    place: Place,
-  ) => {
-    setSelectedPlace(null);
-
-    router.push(
-      `/places/${place.slug}`,
-    );
+  const handleStepPlace = (delta: -1 | 1) => {
+    if (!selectedPlace || sortedPlaces.length <= 1) return;
+    const currentIdx = sortedPlaces.findIndex((p) => p.id === selectedPlace.id);
+    if (currentIdx === -1) return;
+    const nextIdx =
+      (currentIdx + delta + sortedPlaces.length) % sortedPlaces.length;
+    focusPlace(sortedPlaces[nextIdx]);
   };
+
+  const handleBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace("/(tabs)");
+    }
+  };
+
+  const openPlace = (place: Place) => {
+    router.push(`/places/${place.slug}` as any);
+  };
+
+  const getPinColor = (place: Place) => {
+    const slug = place.category?.slug?.toLowerCase() ?? "";
+    return CATEGORY_COLORS[slug] || BRAND_BLUE;
+  };
+
+  const selectedIndex = selectedPlace
+    ? sortedPlaces.findIndex((p) => p.id === selectedPlace.id)
+    : -1;
+
+  const selectedDistanceLabel =
+    selectedPlace && userCoords
+      ? formatDistanceKm(
+          getDistanceKm(
+            userCoords.latitude,
+            userCoords.longitude,
+            Number(selectedPlace.latitude),
+            Number(selectedPlace.longitude),
+          ),
+        )
+      : null;
+
+  const initialCenter: [number, number] =
+    filteredPlaces.length > 0
+      ? [Number(filteredPlaces[0].longitude), Number(filteredPlaces[0].latitude)]
+      : DEFAULT_CENTER;
+
+  const cardTranslateY = cardAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [22, 0],
+  });
 
   if (loading) {
     return (
-      <SafeAreaView
-        style={styles.safeArea}
-        edges={["top", "bottom"]}
+      <View
+        style={[styles.loadingScreen, { backgroundColor: colors.background }]}
       >
         <StatusBar
-          barStyle="dark-content"
-          backgroundColor="#ffffff"
+          barStyle={isDark ? "light-content" : "dark-content"}
+          backgroundColor="transparent"
+          translucent
         />
-
-        <View
-          style={
-            styles.loadingContainer
-          }
-        >
-          <ActivityIndicator
-            size="large"
-            color="#2563eb"
-          />
-
-          <Text
-            style={styles.loadingText}
-          >
-            Loading map...
-          </Text>
-        </View>
-      </SafeAreaView>
+        <ActivityIndicator size="large" color={accentBg} />
+        <Text style={[styles.loadingText, { color: colors.textMuted }]}>
+          Loading explore map...
+        </Text>
+      </View>
     );
   }
 
   return (
-    <SafeAreaView
-      style={styles.safeArea}
-      edges={["top", "bottom"]}
-    >
+    <View style={[styles.screen, { backgroundColor: colors.background }]}>
       <StatusBar
-        barStyle="dark-content"
-        backgroundColor="#ffffff"
+        barStyle={isDark ? "light-content" : "dark-content"}
+        backgroundColor="transparent"
+        translucent
       />
 
-      <View style={styles.container}>
-        <View style={styles.header}>
-          <View style={styles.headerText}>
-            <Text
-              style={styles.headerTitle}
-            >
-              Explore Map
-            </Text>
+      {/* Full-Bleed MapLibre Canvas */}
+      <MapLibreMap
+        style={styles.map}
+        mapStyle={MAP_STYLE}
+        attribution
+        compass={false}
+        onPress={() => {
+          Keyboard.dismiss();
+          if (selectedPlace) setSelectedPlace(null);
+        }}
+      >
+        <Camera
+          ref={cameraRef}
+          initialViewState={{
+            center: initialCenter,
+            zoom: filteredPlaces.length ? 5 : 4,
+          }}
+        />
 
-            <Text
-              style={
-                styles.headerSubtitle
-              }
-            >
-              Discover places around you
-            </Text>
-          </View>
-
-          <View
-            style={styles.headerCount}
+        {/* User Live Location Dot */}
+        {userCoords ? (
+          <Marker
+            id="explore-user-location"
+            lngLat={[userCoords.longitude, userCoords.latitude]}
           >
-            <Text
-              style={
-                styles.headerCountNumber
-              }
-            >
-              {filteredPlaces.length}
-            </Text>
+            <View style={styles.userHalo}>
+              <View style={styles.userDot} />
+            </View>
+          </Marker>
+        ) : null}
 
-            <Text
-              style={
-                styles.headerCountLabel
-              }
+        {/* Place Pins */}
+        {filteredPlaces.map((place) => {
+          const isSelected = selectedPlace?.id === place.id;
+          const pinColor = getPinColor(place);
+
+          return (
+            <Marker
+              key={place.id}
+              id={`place-${place.id}`}
+              lngLat={[Number(place.longitude), Number(place.latitude)]}
+              onPress={() => focusPlace(place)}
             >
-              places
-            </Text>
-          </View>
+              <View style={styles.pinWrap}>
+                <View
+                  style={[
+                    styles.pinCircle,
+                    {
+                      backgroundColor: isSelected ? BRAND_BLUE : pinColor,
+                      borderColor: "#FFFFFF",
+                      transform: [{ scale: isSelected ? 1.22 : 1 }],
+                    },
+                    isSelected && styles.pinCircleActive,
+                  ]}
+                >
+                  <MapPin
+                    size={isSelected ? 17 : 15}
+                    color="#FFFFFF"
+                    strokeWidth={2.4}
+                  />
+                </View>
+                <View
+                  style={[
+                    styles.pinStem,
+                    { backgroundColor: isSelected ? BRAND_BLUE : pinColor },
+                  ]}
+                />
+              </View>
+            </Marker>
+          );
+        })}
+      </MapLibreMap>
+
+      {/* Floating Top Search + Category Bar */}
+      <View
+        pointerEvents="box-none"
+        style={[styles.topOverlay, { top: topOffset }]}
+      >
+        <View
+          style={[
+            styles.searchPill,
+            {
+              backgroundColor: colors.background,
+              borderColor: searchFocused ? accentBg : colors.border,
+            },
+          ]}
+        >
+          <Pressable
+            onPress={handleBack}
+            hitSlop={10}
+            accessibilityLabel="Go back"
+            style={({ pressed }) => [
+              styles.backBtn,
+              {
+                backgroundColor: pressed
+                  ? colors.surfacePressed
+                  : colors.surface,
+              },
+            ]}
+          >
+            <ArrowLeft size={18} strokeWidth={2.2} color={colors.text} />
+          </Pressable>
+
+          <Search size={16} strokeWidth={2} color={colors.iconMuted} />
+
+          <TextInput
+            value={search}
+            onChangeText={setSearch}
+            onFocus={() => setSearchFocused(true)}
+            onBlur={() => setSearchFocused(false)}
+            placeholder="Search places, cities..."
+            placeholderTextColor={colors.textMuted}
+            returnKeyType="search"
+            style={[styles.searchInput, { color: colors.text }]}
+          />
+
+          {search.length > 0 ? (
+            <Pressable
+              onPress={() => setSearch("")}
+              hitSlop={10}
+              accessibilityLabel="Clear search"
+              style={[
+                styles.clearCircle,
+                { backgroundColor: colors.borderStrong },
+              ]}
+            >
+              <X
+                size={11}
+                strokeWidth={2.6}
+                color={isDark ? "#0A0A0A" : "#FFFFFF"}
+              />
+            </Pressable>
+          ) : null}
         </View>
 
-        <View style={styles.mapWrapper}>
-          <Map
-            style={styles.map}
-            mapStyle={MAP_STYLE}
-          >
-            <Camera
-              initialViewState={{
-                center: mapCenter,
-                zoom:
-                  filteredPlaces.length
-                    ? 5
-                    : 4,
-              }}
-            />
-
-            {filteredPlaces.map(
-              (place) => (
-                <Marker
-                  key={place.id}
-                  id={`place-${place.id}`}
-                  lngLat={[
-                    Number(
-                      place.longitude,
-                    ),
-                    Number(
-                      place.latitude,
-                    ),
+        {/* Horizontal Category Chips */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={styles.categoryRail}
+        >
+          {categories.map((category) => {
+            const active = activeCategory === category;
+            return (
+              <Pressable
+                key={category}
+                onPress={() => setActiveCategory(category)}
+                style={[
+                  styles.catChip,
+                  {
+                    backgroundColor: active ? accentBg : colors.background,
+                    borderColor: active ? accentBg : colors.border,
+                  },
+                ]}
+              >
+                <Text
+                  allowFontScaling={false}
+                  style={[
+                    styles.catChipText,
+                    {
+                      color: active ? accentFg : colors.textSecondary,
+                      fontWeight: active ? "700" : "600",
+                    },
                   ]}
-                  onPress={() =>
-                    setSelectedPlace(
-                      place,
-                    )
-                  }
                 >
+                  {category}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      </View>
+
+      {/* Right-Side Map Utility FABs */}
+      <View
+        pointerEvents="box-none"
+        style={[
+          styles.fabStack,
+          { bottom: selectedPlace ? bottomOffset + 206 : bottomOffset + 74 },
+        ]}
+      >
+        <Pressable
+          onPress={handleLocateMe}
+          disabled={locating}
+          accessibilityLabel="Center on my location"
+          style={({ pressed }) => [
+            styles.fabBtn,
+            {
+              backgroundColor: colors.background,
+              borderColor: colors.border,
+              opacity: pressed ? 0.82 : 1,
+            },
+          ]}
+        >
+          {locating ? (
+            <ActivityIndicator size="small" color={accentBg} />
+          ) : (
+            <LocateFixed
+              size={19}
+              strokeWidth={2.1}
+              color={userCoords ? accentBg : colors.icon}
+            />
+          )}
+        </Pressable>
+
+        {filteredPlaces.length > 0 ? (
+          <Pressable
+            onPress={() => fitPlacesInView(filteredPlaces)}
+            accessibilityLabel="Fit all places"
+            style={({ pressed }) => [
+              styles.fabBtn,
+              {
+                backgroundColor: colors.background,
+                borderColor: colors.border,
+                opacity: pressed ? 0.82 : 1,
+              },
+            ]}
+          >
+            <Compass size={19} strokeWidth={2} color={colors.icon} />
+          </Pressable>
+        ) : null}
+
+        <Pressable
+          onPress={() => loadPlaces(true)}
+          disabled={refreshing}
+          accessibilityLabel="Refresh places"
+          style={({ pressed }) => [
+            styles.fabBtn,
+            {
+              backgroundColor: colors.background,
+              borderColor: colors.border,
+              opacity: pressed ? 0.82 : 1,
+            },
+          ]}
+        >
+          {refreshing ? (
+            <ActivityIndicator size="small" color={accentBg} />
+          ) : (
+            <RefreshCw size={17} strokeWidth={2.1} color={colors.icon} />
+          )}
+        </Pressable>
+      </View>
+
+      {/* Error Toast Card */}
+      {error ? (
+        <View
+          style={[
+            styles.errorBanner,
+            {
+              top: topOffset + 114,
+              backgroundColor: colors.background,
+              borderColor: colors.danger,
+            },
+          ]}
+        >
+          <Text style={[styles.errorText, { color: colors.danger }]}>
+            {error}
+          </Text>
+          <Pressable
+            onPress={() => loadPlaces(true)}
+            style={[styles.retryChip, { backgroundColor: accentBg }]}
+          >
+            <Text style={[styles.retryChipText, { color: accentFg }]}>
+              Retry
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {/* Empty Filter Banner */}
+      {!error && filteredPlaces.length === 0 ? (
+        <View
+          style={[
+            styles.emptyCard,
+            {
+              bottom: bottomOffset + 16,
+              backgroundColor: colors.background,
+              borderColor: colors.border,
+            },
+          ]}
+        >
+          <View
+            style={[
+              styles.emptyIconBox,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
+          >
+            <MapPin size={20} strokeWidth={1.8} color={colors.iconMuted} />
+          </View>
+          <View style={styles.flex}>
+            <Text style={[styles.emptyTitle, { color: colors.text }]}>
+              No matching places
+            </Text>
+            <Text style={[styles.emptySub, { color: colors.textMuted }]}>
+              Try clearing your search or switching category.
+            </Text>
+          </View>
+          <Pressable
+            onPress={() => {
+              setSearch("");
+              setActiveCategory("All");
+            }}
+            style={[styles.resetChip, { backgroundColor: accentBg }]}
+          >
+            <Text style={[styles.resetChipText, { color: accentFg }]}>
+              Reset
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {/* Bottom Dock: Compact Summary Bar (Unselected) OR Animated Preview Card (Selected) */}
+      {!error && filteredPlaces.length > 0 && !selectedPlace ? (
+        <View style={[styles.bottomBarWrap, { bottom: bottomOffset }]}>
+          <Pressable
+            onPress={() => setListVisible(true)}
+            style={({ pressed }) => [
+              styles.summaryPill,
+              {
+                backgroundColor: colors.background,
+                borderColor: colors.border,
+                opacity: pressed ? 0.9 : 1,
+              },
+            ]}
+          >
+            <View style={styles.summaryLeft}>
+              <View
+                style={[styles.summaryDot, { backgroundColor: accentBg }]}
+              />
+              <Text style={[styles.summaryText, { color: colors.text }]}>
+                {filteredPlaces.length}{" "}
+                {filteredPlaces.length === 1 ? "place" : "places"} on map
+              </Text>
+            </View>
+
+            <View
+              style={[
+                styles.listChip,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              <List size={14} strokeWidth={2.2} color={colors.text} />
+              <Text style={[styles.listChipText, { color: colors.text }]}>
+                List
+              </Text>
+            </View>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {selectedPlace ? (
+        <Animated.View
+          style={[
+            styles.previewWrap,
+            {
+              bottom: bottomOffset,
+              opacity: cardAnim,
+              transform: [{ translateY: cardTranslateY }],
+            },
+          ]}
+        >
+          <View
+            style={[
+              styles.previewCard,
+              {
+                backgroundColor: colors.background,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            {/* Card Top Controls (Step through pins + close) */}
+            <View style={styles.previewTopBar}>
+              <View style={styles.previewTopLeft}>
+                {selectedPlace.category?.name ? (
                   <View
                     style={[
-                      styles.placeMarker,
+                      styles.previewCatTag,
                       {
-                        backgroundColor:
-                          getCategoryColor(
-                            place,
-                          ),
+                        backgroundColor: colors.surface,
+                        borderColor: colors.border,
                       },
                     ]}
                   >
-                    <MapPin
-                      size={18}
-                      color="#ffffff"
-                      strokeWidth={2.5}
-                    />
-                  </View>
-                </Marker>
-              ),
-            )}
-          </Map>
-
-          <View
-            style={styles.searchPanel}
-          >
-            <View
-              style={
-                styles.searchContainer
-              }
-            >
-              <Search
-                size={20}
-                color="#71717a"
-                strokeWidth={2}
-              />
-
-              <TextInput
-                value={search}
-                onChangeText={setSearch}
-                placeholder="Search places..."
-                placeholderTextColor="#a1a1aa"
-                style={
-                  styles.searchInput
-                }
-                returnKeyType="search"
-              />
-
-              {search.length > 0 && (
-                <Pressable
-                  onPress={() =>
-                    setSearch("")
-                  }
-                  hitSlop={10}
-                >
-                  <X
-                    size={18}
-                    color="#71717a"
-                  />
-                </Pressable>
-              )}
-            </View>
-
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={
-                false
-              }
-              contentContainerStyle={
-                styles.categoryContent
-              }
-            >
-              {categories.map(
-                (category) => {
-                  const active =
-                    activeCategory ===
-                    category;
-
-                  return (
-                    <Pressable
-                      key={category}
-                      onPress={() =>
-                        setActiveCategory(
-                          category,
-                        )
-                      }
+                    <Text
+                      numberOfLines={1}
                       style={[
-                        styles.categoryButton,
-                        active &&
-                          styles.categoryButtonActive,
+                        styles.previewCatText,
+                        { color: colors.textSecondary },
                       ]}
                     >
-                      <Text
-                        style={[
-                          styles.categoryText,
-                          active &&
-                            styles.categoryTextActive,
-                        ]}
-                      >
-                        {category}
-                      </Text>
+                      {selectedPlace.category.name}
+                    </Text>
+                  </View>
+                ) : null}
+
+                {selectedDistanceLabel ? (
+                  <Text
+                    style={[
+                      styles.previewDistance,
+                      { color: colors.textMuted },
+                    ]}
+                  >
+                    {selectedDistanceLabel} away
+                  </Text>
+                ) : null}
+              </View>
+
+              <View style={styles.previewNavRow}>
+                {sortedPlaces.length > 1 ? (
+                  <>
+                    <Pressable
+                      onPress={() => handleStepPlace(-1)}
+                      hitSlop={8}
+                      accessibilityLabel="Previous place"
+                      style={[
+                        styles.smallCircleBtn,
+                        {
+                          backgroundColor: colors.surface,
+                          borderColor: colors.border,
+                        },
+                      ]}
+                    >
+                      <ChevronLeft
+                        size={15}
+                        strokeWidth={2.3}
+                        color={colors.text}
+                      />
                     </Pressable>
-                  );
-                },
+                    <Text
+                      style={[
+                        styles.pinIndexText,
+                        { color: colors.textMuted },
+                      ]}
+                    >
+                      {selectedIndex + 1}/{sortedPlaces.length}
+                    </Text>
+                    <Pressable
+                      onPress={() => handleStepPlace(1)}
+                      hitSlop={8}
+                      accessibilityLabel="Next place"
+                      style={[
+                        styles.smallCircleBtn,
+                        {
+                          backgroundColor: colors.surface,
+                          borderColor: colors.border,
+                        },
+                      ]}
+                    >
+                      <ChevronRight
+                        size={15}
+                        strokeWidth={2.3}
+                        color={colors.text}
+                      />
+                    </Pressable>
+                  </>
+                ) : null}
+
+                <Pressable
+                  onPress={() => setSelectedPlace(null)}
+                  hitSlop={8}
+                  accessibilityLabel="Dismiss card"
+                  style={[
+                    styles.smallCircleBtn,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
+                  <X size={14} strokeWidth={2.3} color={colors.iconMuted} />
+                </Pressable>
+              </View>
+            </View>
+
+            {/* Place Info Body */}
+            <Pressable
+              onPress={() => openPlace(selectedPlace)}
+              style={styles.previewBody}
+            >
+              {selectedPlace.coverImage ? (
+                <Image
+                  source={{ uri: selectedPlace.coverImage }}
+                  style={[
+                    styles.previewImg,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                />
+              ) : (
+                <View
+                  style={[
+                    styles.previewImgFallback,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
+                  <MapPin
+                    size={22}
+                    strokeWidth={1.7}
+                    color={colors.iconMuted}
+                  />
+                </View>
               )}
-            </ScrollView>
+
+              <View style={styles.previewInfo}>
+                <View style={styles.previewNameRow}>
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.previewName, { color: colors.text }]}
+                  >
+                    {selectedPlace.name}
+                  </Text>
+                  {selectedPlace.isVerified ? (
+                    <BadgeCheck
+                      size={15}
+                      strokeWidth={2.2}
+                      color={accentBg}
+                    />
+                  ) : null}
+                </View>
+
+                <Text
+                  numberOfLines={1}
+                  style={[styles.previewLoc, { color: colors.textMuted }]}
+                >
+                  {[selectedPlace.city, selectedPlace.state]
+                    .filter(Boolean)
+                    .join(", ") || selectedPlace.address}
+                </Text>
+
+                <View style={styles.previewMetaRow}>
+                  <View
+                    style={[
+                      styles.ratingChip,
+                      {
+                        backgroundColor: colors.surface,
+                        borderColor: colors.border,
+                      },
+                    ]}
+                  >
+                    <Star
+                      size={11}
+                      strokeWidth={2}
+                      color={STAR_YELLOW}
+                      fill={STAR_YELLOW}
+                    />
+                    <Text
+                      allowFontScaling={false}
+                      style={[styles.ratingText, { color: colors.text }]}
+                    >
+                      {selectedPlace.averageRating &&
+                      Number(selectedPlace.averageRating) > 0
+                        ? Number(selectedPlace.averageRating).toFixed(1)
+                        : "New"}
+                    </Text>
+                  </View>
+
+                  <Text
+                    style={[styles.reviewsText, { color: colors.textMuted }]}
+                  >
+                    {selectedPlace.totalReviews ?? 0}{" "}
+                    {selectedPlace.totalReviews === 1 ? "review" : "reviews"}
+                  </Text>
+                </View>
+              </View>
+            </Pressable>
+
+            {/* Primary Actions: Directions + View Details */}
+            <View style={styles.previewActions}>
+              <Pressable
+                onPress={() => setDirectionsPlace(selectedPlace)}
+                style={({ pressed }) => [
+                  styles.directionsBtn,
+                  {
+                    backgroundColor: colors.surface,
+                    borderColor: colors.border,
+                    opacity: pressed ? 0.78 : 1,
+                  },
+                ]}
+              >
+                <Navigation size={15} strokeWidth={2.2} color={colors.text} />
+                <Text
+                  style={[styles.directionsBtnText, { color: colors.text }]}
+                >
+                  Directions
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => openPlace(selectedPlace)}
+                style={({ pressed }) => [
+                  styles.detailsBtn,
+                  {
+                    backgroundColor: accentBg,
+                    opacity: pressed ? 0.85 : 1,
+                  },
+                ]}
+              >
+                <Text style={[styles.detailsBtnText, { color: accentFg }]}>
+                  View Details
+                </Text>
+                <ArrowUpRight size={16} strokeWidth={2.3} color={accentFg} />
+              </Pressable>
+            </View>
           </View>
+        </Animated.View>
+      ) : null}
+
+      {/* Places List Bottom Sheet */}
+      <Modal
+        visible={listVisible}
+        transparent
+        statusBarTranslucent
+        animationType="slide"
+        onRequestClose={() => setListVisible(false)}
+      >
+        <View style={styles.sheetRoot}>
+          <Pressable
+            style={styles.sheetBackdrop}
+            onPress={() => setListVisible(false)}
+          />
 
           <View
             style={[
-              styles.mapControls,
+              styles.sheet,
               {
-                top:
-                  145 +
-                  Math.max(
-                    insets.top * 0,
-                    0,
-                  ),
+                backgroundColor: colors.background,
+                borderColor: colors.border,
+                paddingBottom: Math.max(insets.bottom, 20),
               },
             ]}
           >
             <View
-              style={styles.placeCount}
-            >
-              <View
-                style={
-                  styles.placeCountIcon
-                }
-              >
-                <MapPin
-                  size={15}
-                  color="#2563eb"
-                  strokeWidth={2.2}
-                />
-              </View>
+              style={[
+                styles.sheetHandle,
+                { backgroundColor: colors.borderStrong },
+              ]}
+            />
 
+            <View style={styles.sheetHeader}>
               <View>
-                <Text
-                  style={
-                    styles.placeCountNumber
-                  }
-                >
-                  {filteredPlaces.length}
+                <Text style={[styles.sheetTitle, { color: colors.text }]}>
+                  {activeCategory === "All" ? "Explore Places" : activeCategory}
                 </Text>
-
-                <Text
-                  style={
-                    styles.placeCountLabel
-                  }
-                >
-                  places found
+                <Text style={[styles.sheetSub, { color: colors.textMuted }]}>
+                  {sortedPlaces.length}{" "}
+                  {sortedPlaces.length === 1 ? "spot found" : "spots found"}
                 </Text>
               </View>
-            </View>
 
-            <Pressable
-              onPress={handleRefresh}
-              style={
-                styles.locationButton
-              }
-            >
-              {refreshing ? (
-                <ActivityIndicator
-                  size="small"
-                  color="#18181b"
-                />
-              ) : (
-                <Navigation
-                  size={21}
-                  color="#18181b"
-                  strokeWidth={2.2}
-                />
-              )}
-            </Pressable>
-          </View>
-        </View>
-
-        {error && (
-          <View
-            style={styles.errorContainer}
-          >
-            <Text
-              style={styles.errorText}
-            >
-              {error}
-            </Text>
-
-            <Pressable
-              onPress={loadPlaces}
-              style={styles.retryButton}
-            >
-              <Text
-                style={styles.retryText}
-              >
-                Try Again
-              </Text>
-            </Pressable>
-          </View>
-        )}
-
-        {filteredPlaces.length === 0 &&
-          !error && (
-            <View
-              style={styles.emptyContainer}
-            >
-              <View
-                style={styles.emptyIcon}
-              >
-                <MapPin
-                  size={26}
-                  color="#71717a"
-                  strokeWidth={1.7}
-                />
-              </View>
-
-              <Text
-                style={styles.emptyTitle}
-              >
-                No places found
-              </Text>
-
-              <Text
-                style={styles.emptyText}
-              >
-                Try another search or
-                category.
-              </Text>
-            </View>
-          )}
-
-        {selectedPlace && (
-          <View
-            style={styles.placeCard}
-          >
-            <View
-              style={
-                styles.placeCardContent
-              }
-            >
-              {selectedPlace.coverImage ? (
-                <Image
-                  source={{
-                    uri: selectedPlace.coverImage,
-                  }}
-                  style={
-                    styles.placeImage
-                  }
-                />
-              ) : (
-                <View
-                  style={
-                    styles.placeImagePlaceholder
-                  }
-                >
-                  <MapPin
-                    size={26}
-                    color="#71717a"
-                    strokeWidth={1.7}
-                  />
-                </View>
-              )}
-
-              <View
-                style={styles.placeInfo}
-              >
-                <View
-                  style={
-                    styles.placeTitleRow
-                  }
-                >
-                  <Text
-                    style={
-                      styles.placeName
-                    }
-                    numberOfLines={1}
+              <View style={styles.sheetHeaderRight}>
+                {userCoords ? (
+                  <View
+                    style={[
+                      styles.sortTrack,
+                      {
+                        backgroundColor: colors.surface,
+                        borderColor: colors.border,
+                      },
+                    ]}
                   >
-                    {selectedPlace.name}
-                  </Text>
-
-                  <Pressable
-                    onPress={() =>
-                      setSelectedPlace(
-                        null,
-                      )
-                    }
-                    hitSlop={10}
-                  >
-                    <X
-                      size={18}
-                      color="#71717a"
-                    />
-                  </Pressable>
-                </View>
-
-                {!!selectedPlace.city && (
-                  <Text
-                    style={
-                      styles.placeCity
-                    }
-                    numberOfLines={1}
-                  >
-                    {selectedPlace.city}
-                    {selectedPlace.state
-                      ? `, ${selectedPlace.state}`
-                      : ""}
-                  </Text>
-                )}
-
-                <View
-                  style={styles.placeMeta}
-                >
-                  {typeof selectedPlace.averageRating ===
-                    "number" && (
-                    <View
-                      style={
-                        styles.rating
-                      }
+                    <Pressable
+                      onPress={() => setListSort("nearest")}
+                      style={[
+                        styles.sortTab,
+                        listSort === "nearest" && {
+                          backgroundColor: accentBg,
+                        },
+                      ]}
                     >
-                      <Star
-                        size={14}
-                        color="#f59e0b"
-                        fill="#f59e0b"
+                      <Text
+                        style={[
+                          styles.sortTabText,
+                          {
+                            color:
+                              listSort === "nearest"
+                                ? accentFg
+                                : colors.textSecondary,
+                          },
+                        ]}
+                      >
+                        Near
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => setListSort("rating")}
+                      style={[
+                        styles.sortTab,
+                        listSort === "rating" && { backgroundColor: accentBg },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.sortTabText,
+                          {
+                            color:
+                              listSort === "rating"
+                                ? accentFg
+                                : colors.textSecondary,
+                          },
+                        ]}
+                      >
+                        Top
+                      </Text>
+                    </Pressable>
+                  </View>
+                ) : null}
+
+                <Pressable
+                  onPress={() => setListVisible(false)}
+                  hitSlop={8}
+                  style={[
+                    styles.sheetCloseBtn,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
+                  <X size={17} strokeWidth={2.2} color={colors.text} />
+                </Pressable>
+              </View>
+            </View>
+
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.sheetList}
+            >
+              {sortedPlaces.map((place) => {
+                const distLabel = userCoords
+                  ? formatDistanceKm(
+                      getDistanceKm(
+                        userCoords.latitude,
+                        userCoords.longitude,
+                        Number(place.latitude),
+                        Number(place.longitude),
+                      ),
+                    )
+                  : null;
+                const rating = Number(place.averageRating ?? 0);
+
+                return (
+                  <Pressable
+                    key={place.id}
+                    onPress={() => {
+                      setListVisible(false);
+                      focusPlace(place);
+                    }}
+                    style={({ pressed }) => [
+                      styles.sheetItem,
+                      {
+                        backgroundColor: pressed
+                          ? colors.surfacePressed
+                          : colors.surface,
+                        borderColor: colors.border,
+                      },
+                    ]}
+                  >
+                    {place.coverImage ? (
+                      <Image
+                        source={{ uri: place.coverImage }}
+                        style={[
+                          styles.sheetThumb,
+                          {
+                            backgroundColor: colors.background,
+                            borderColor: colors.border,
+                          },
+                        ]}
                       />
+                    ) : (
+                      <View
+                        style={[
+                          styles.sheetThumbFallback,
+                          {
+                            backgroundColor: colors.background,
+                            borderColor: colors.border,
+                          },
+                        ]}
+                      >
+                        <MapPin
+                          size={18}
+                          strokeWidth={1.8}
+                          color={colors.iconMuted}
+                        />
+                      </View>
+                    )}
+
+                    <View style={styles.sheetItemBody}>
+                      <View style={styles.previewNameRow}>
+                        <Text
+                          numberOfLines={1}
+                          style={[styles.sheetItemName, { color: colors.text }]}
+                        >
+                          {place.name}
+                        </Text>
+                        {place.isVerified ? (
+                          <BadgeCheck
+                            size={14}
+                            strokeWidth={2.2}
+                            color={accentBg}
+                          />
+                        ) : null}
+                      </View>
 
                       <Text
-                        style={
-                          styles.ratingText
-                        }
+                        numberOfLines={1}
+                        style={[
+                          styles.sheetItemSub,
+                          { color: colors.textMuted },
+                        ]}
                       >
-                        {selectedPlace.averageRating.toFixed(
-                          1,
-                        )}
+                        {[place.city, distLabel].filter(Boolean).join(" · ") ||
+                          place.category?.name ||
+                          "LocalLens Spot"}
                       </Text>
                     </View>
-                  )}
 
-                  {!!selectedPlace.category
-                    ?.name && (
-                    <Text
-                      style={
-                        styles.categoryLabel
-                      }
-                      numberOfLines={1}
+                    <View
+                      style={[
+                        styles.ratingChip,
+                        {
+                          backgroundColor: colors.background,
+                          borderColor: colors.border,
+                        },
+                      ]}
                     >
-                      {
-                        selectedPlace
-                          .category.name
-                      }
-                    </Text>
-                  )}
-                </View>
-              </View>
-            </View>
-
-            <Pressable
-              onPress={() =>
-                openPlace(
-                  selectedPlace,
-                )
-              }
-              style={
-                styles.viewButton
-              }
-            >
-              <Text
-                style={
-                  styles.viewButtonText
-                }
-              >
-                View Details
-              </Text>
-
-              <ExternalLink
-                size={16}
-                color="#ffffff"
-                strokeWidth={2}
-              />
-            </Pressable>
+                      <Star
+                        size={10}
+                        strokeWidth={2}
+                        color={STAR_YELLOW}
+                        fill={STAR_YELLOW}
+                      />
+                      <Text
+                        allowFontScaling={false}
+                        style={[styles.ratingText, { color: colors.text }]}
+                      >
+                        {rating > 0 ? rating.toFixed(1) : "New"}
+                      </Text>
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
           </View>
-        )}
+        </View>
+      </Modal>
 
-        <ScrollView
-          style={styles.hiddenRefresh}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={handleRefresh}
-            />
-          }
+      {/* Live Turn-by-Turn Directions Launched Straight From Map */}
+      {directionsPlace ? (
+        <DirectionsMap
+          visible={Boolean(directionsPlace)}
+          onClose={() => setDirectionsPlace(null)}
+          destinationLat={Number(directionsPlace.latitude)}
+          destinationLng={Number(directionsPlace.longitude)}
+          destinationName={directionsPlace.name}
         />
-      </View>
-    </SafeAreaView>
+      ) : null}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: "#ffffff",
-  },
-
-  container: {
-    flex: 1,
-    backgroundColor: "#ffffff",
-  },
-
-  loadingContainer: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
-  loadingText: {
-    marginTop: 12,
-    fontSize: 14,
-    color: "#71717a",
-  },
-
-  header: {
-    minHeight: 68,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#ffffff",
-    borderBottomWidth: 1,
-    borderBottomColor: "#f4f4f5",
-  },
-
-  headerText: {
+  screen: {
     flex: 1,
   },
-
-  headerTitle: {
-    fontSize: 20,
-    fontWeight: "800",
-    color: "#18181b",
-    letterSpacing: -0.4,
-  },
-
-  headerSubtitle: {
-    marginTop: 3,
-    fontSize: 12,
-    color: "#71717a",
-  },
-
-  headerCount: {
-    minWidth: 54,
-    alignItems: "flex-end",
-  },
-
-  headerCountNumber: {
-    fontSize: 18,
-    fontWeight: "800",
-    color: "#2563eb",
-  },
-
-  headerCountLabel: {
-    marginTop: 1,
-    fontSize: 10,
-    color: "#71717a",
-  },
-
-  mapWrapper: {
+  flex: {
     flex: 1,
-    position: "relative",
-    overflow: "hidden",
   },
-
   map: {
     flex: 1,
   },
-
-  searchPanel: {
-    position: "absolute",
-    top: 14,
-    left: 12,
-    right: 12,
-  },
-
-  searchContainer: {
-    height: 52,
-    borderRadius: 17,
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
-    backgroundColor: "#ffffff",
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 15,
-    shadowColor: "#000000",
-    shadowOpacity: 0.13,
-    shadowRadius: 12,
-    shadowOffset: {
-      width: 0,
-      height: 4,
-    },
-    elevation: 6,
-  },
-
-  searchInput: {
+  loadingScreen: {
     flex: 1,
-    marginLeft: 10,
-    fontSize: 15,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 12,
+  },
+  loadingText: {
+    fontSize: 13.5,
     fontWeight: "500",
-    color: "#18181b",
-    paddingVertical: 0,
   },
-
-  categoryContent: {
-    paddingTop: 10,
-    paddingRight: 20,
-    gap: 8,
-  },
-
-  categoryButton: {
-    paddingHorizontal: 15,
-    paddingVertical: 9,
-    borderRadius: 999,
-    backgroundColor: "#ffffff",
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
-    shadowColor: "#000000",
-    shadowOpacity: 0.08,
-    shadowRadius: 7,
-    shadowOffset: {
-      width: 0,
-      height: 2,
-    },
-    elevation: 3,
-  },
-
-  categoryButtonActive: {
-    backgroundColor: "#2563eb",
-    borderColor: "#2563eb",
-  },
-
-  categoryText: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: "#52525b",
-  },
-
-  categoryTextActive: {
-    color: "#ffffff",
-  },
-
-  mapControls: {
+  topOverlay: {
     position: "absolute",
     left: 12,
     right: 12,
+    zIndex: 20,
+    gap: 9,
+  },
+  searchPill: {
+    height: 50,
+    borderRadius: 25,
+    borderWidth: 1,
+    paddingLeft: 6,
+    paddingRight: 14,
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
-  },
-
-  placeCount: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 10,
-    paddingVertical: 9,
-    borderRadius: 16,
-    backgroundColor: "#ffffff",
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
+    gap: 9,
     shadowColor: "#000000",
-    shadowOpacity: 0.1,
-    shadowRadius: 9,
-    shadowOffset: {
-      width: 0,
-      height: 3,
-    },
-    elevation: 4,
+    shadowOpacity: 0.14,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 7,
   },
-
-  placeCountIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: 11,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#eff6ff",
-  },
-
-  placeCountNumber: {
-    marginLeft: 8,
-    fontSize: 14,
-    fontWeight: "800",
-    color: "#18181b",
-  },
-
-  placeCountLabel: {
-    marginLeft: 8,
-    marginTop: 1,
-    fontSize: 10,
-    color: "#71717a",
-  },
-
-  locationButton: {
-    width: 46,
-    height: 46,
-    borderRadius: 16,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#ffffff",
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
-    shadowColor: "#000000",
-    shadowOpacity: 0.12,
-    shadowRadius: 10,
-    shadowOffset: {
-      width: 0,
-      height: 3,
-    },
-    elevation: 5,
-  },
-
-  placeMarker: {
+  backBtn: {
     width: 38,
     height: 38,
     borderRadius: 19,
     alignItems: "center",
     justifyContent: "center",
-    borderWidth: 3,
-    borderColor: "#ffffff",
+  },
+  searchInput: {
+    flex: 1,
+    height: "100%",
+    fontSize: 14.5,
+    fontWeight: "500",
+    paddingVertical: 0,
+    ...(Platform.OS === "android" ? { includeFontPadding: false } : {}),
+  },
+  clearCircle: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  categoryRail: {
+    gap: 7,
+    paddingRight: 16,
+  },
+  catChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
     shadowColor: "#000000",
-    shadowOpacity: 0.22,
-    shadowRadius: 7,
-    shadowOffset: {
-      width: 0,
-      height: 3,
-    },
+    shadowOpacity: 0.08,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 3,
+  },
+  catChipText: {
+    fontSize: 12.5,
+    letterSpacing: -0.1,
+    ...(Platform.OS === "android" ? { includeFontPadding: false } : {}),
+  },
+  userHalo: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: "rgba(29, 78, 216, 0.22)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  userDot: {
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    backgroundColor: BRAND_BLUE,
+    borderWidth: 2.5,
+    borderColor: "#FFFFFF",
+  },
+  pinWrap: {
+    alignItems: "center",
+  },
+  pinCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 2.5,
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: "#000000",
+    shadowOpacity: 0.24,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 3 },
     elevation: 6,
   },
-
-  placeCard: {
+  pinCircleActive: {
+    shadowOpacity: 0.34,
+    shadowRadius: 10,
+    elevation: 10,
+  },
+  pinStem: {
+    width: 3,
+    height: 6,
+    borderBottomLeftRadius: 2,
+    borderBottomRightRadius: 2,
+    marginTop: -2,
+  },
+  fabStack: {
+    position: "absolute",
+    right: 12,
+    zIndex: 18,
+    gap: 10,
+  },
+  fabBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: "#000000",
+    shadowOpacity: 0.16,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 6,
+  },
+  errorBanner: {
+    position: "absolute",
+    left: 14,
+    right: 14,
+    zIndex: 22,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderRadius: 16,
+    borderWidth: 1,
+    elevation: 6,
+  },
+  errorText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: "600",
+  },
+  retryChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+  },
+  retryChipText: {
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  emptyCard: {
     position: "absolute",
     left: 12,
     right: 12,
-    bottom: 12,
-    padding: 12,
-    borderRadius: 21,
-    backgroundColor: "#ffffff",
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
-    shadowColor: "#000000",
-    shadowOpacity: 0.18,
-    shadowRadius: 18,
-    shadowOffset: {
-      width: 0,
-      height: 6,
-    },
-    elevation: 9,
-  },
-
-  placeCardContent: {
+    zIndex: 20,
     flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    padding: 13,
+    borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
+    shadowColor: "#000000",
+    shadowOpacity: 0.16,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 8,
   },
-
-  placeImage: {
-    width: 82,
-    height: 82,
-    borderRadius: 15,
-    backgroundColor: "#f4f4f5",
-  },
-
-  placeImagePlaceholder: {
-    width: 82,
-    height: 82,
-    borderRadius: 15,
+  emptyIconBox: {
+    width: 42,
+    height: 42,
+    borderRadius: 13,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#f4f4f5",
   },
-
-  placeInfo: {
-    flex: 1,
-    marginLeft: 11,
-    minWidth: 0,
+  emptyTitle: {
+    fontSize: 14.5,
+    fontWeight: "700",
   },
-
-  placeTitleRow: {
+  emptySub: {
+    marginTop: 2,
+    fontSize: 12,
+  },
+  resetChip: {
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    borderRadius: 999,
+  },
+  resetChipText: {
+    fontSize: 12.5,
+    fontWeight: "700",
+  },
+  bottomBarWrap: {
+    position: "absolute",
+    left: 12,
+    right: 12,
+    zIndex: 20,
+  },
+  summaryPill: {
+    height: 54,
+    borderRadius: 27,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingLeft: 18,
+    paddingRight: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    shadowColor: "#000000",
+    shadowOpacity: 0.16,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 8,
+  },
+  summaryLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+  },
+  summaryDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  summaryText: {
+    fontSize: 14,
+    fontWeight: "700",
+    letterSpacing: -0.2,
+  },
+  listChip: {
+    height: 38,
+    paddingHorizontal: 14,
+    borderRadius: 19,
+    borderWidth: StyleSheet.hairlineWidth,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  listChipText: {
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  previewWrap: {
+    position: "absolute",
+    left: 12,
+    right: 12,
+    zIndex: 22,
+  },
+  previewCard: {
+    borderRadius: 24,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 13,
+    gap: 11,
+    shadowColor: "#000000",
+    shadowOpacity: 0.2,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 11,
+  },
+  previewTopBar: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 8,
   },
-
-  placeName: {
+  previewTopLeft: {
     flex: 1,
-    fontSize: 16,
-    fontWeight: "800",
-    color: "#18181b",
-  },
-
-  placeCity: {
-    marginTop: 4,
-    fontSize: 13,
-    color: "#71717a",
-  },
-
-  placeMeta: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 11,
-    marginTop: 9,
+    gap: 8,
+    minWidth: 0,
   },
-
-  rating: {
+  previewCatTag: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    maxWidth: "60%",
+  },
+  previewCatText: {
+    fontSize: 11,
+    fontWeight: "600",
+  },
+  previewDistance: {
+    fontSize: 11.5,
+    fontWeight: "600",
+  },
+  previewNavRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  smallCircleBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  pinIndexText: {
+    fontSize: 11,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+  },
+  previewBody: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  previewImg: {
+    width: 76,
+    height: 76,
+    borderRadius: 15,
+    borderWidth: StyleSheet.hairlineWidth,
+    resizeMode: "cover",
+  },
+  previewImgFallback: {
+    width: 76,
+    height: 76,
+    borderRadius: 15,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  previewInfo: {
+    flex: 1,
+    minWidth: 0,
+    gap: 4,
+  },
+  previewNameRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
+  previewName: {
+    flexShrink: 1,
+    fontSize: 16.5,
+    fontWeight: "800",
+    letterSpacing: -0.3,
+  },
+  previewLoc: {
+    fontSize: 12.5,
+  },
+  previewMetaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginTop: 2,
+  },
+  ratingChip: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
   },
-
   ratingText: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: "700",
-    color: "#3f3f46",
+    ...(Platform.OS === "android" ? { includeFontPadding: false } : {}),
   },
-
-  categoryLabel: {
-    flex: 1,
+  reviewsText: {
     fontSize: 12,
-    color: "#71717a",
+    fontWeight: "500",
   },
-
-  viewButton: {
-    height: 43,
-    marginTop: 11,
-    borderRadius: 13,
-    alignItems: "center",
-    justifyContent: "center",
+  previewActions: {
     flexDirection: "row",
-    gap: 7,
-    backgroundColor: "#2563eb",
+    gap: 9,
   },
-
-  viewButtonText: {
-    fontSize: 14,
-    fontWeight: "800",
-    color: "#ffffff",
-  },
-
-  errorContainer: {
-    position: "absolute",
-    left: 20,
-    right: 20,
-    top: 150,
-    padding: 16,
-    borderRadius: 17,
-    alignItems: "center",
-    backgroundColor: "#ffffff",
-    borderWidth: 1,
-    borderColor: "#fecaca",
-    shadowColor: "#000000",
-    shadowOpacity: 0.12,
-    shadowRadius: 12,
-    shadowOffset: {
-      width: 0,
-      height: 4,
-    },
-    elevation: 6,
-  },
-
-  errorText: {
-    fontSize: 13,
-    textAlign: "center",
-    color: "#b91c1c",
-  },
-
-  retryButton: {
-    marginTop: 10,
-    paddingHorizontal: 18,
-    paddingVertical: 9,
-    borderRadius: 11,
-    backgroundColor: "#2563eb",
-  },
-
-  retryText: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: "#ffffff",
-  },
-
-  emptyContainer: {
-    position: "absolute",
-    left: 30,
-    right: 30,
-    top: "45%",
-    alignItems: "center",
-    padding: 22,
-    borderRadius: 20,
-    backgroundColor: "#ffffff",
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
-    shadowColor: "#000000",
-    shadowOpacity: 0.12,
-    shadowRadius: 14,
-    shadowOffset: {
-      width: 0,
-      height: 5,
-    },
-    elevation: 6,
-  },
-
-  emptyIcon: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
+  directionsBtn: {
+    flex: 1,
+    height: 44,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#f4f4f5",
+    gap: 6,
   },
-
-  emptyTitle: {
-    marginTop: 12,
-    fontSize: 17,
+  directionsBtnText: {
+    fontSize: 13.5,
+    fontWeight: "700",
+  },
+  detailsBtn: {
+    flex: 1.25,
+    height: 44,
+    borderRadius: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+  },
+  detailsBtnText: {
+    fontSize: 13.5,
+    fontWeight: "700",
+  },
+  sheetRoot: {
+    flex: 1,
+    justifyContent: "flex-end",
+  },
+  sheetBackdrop: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: "rgba(0, 0, 0, 0.48)",
+  },
+  sheet: {
+    maxHeight: "76%",
+    borderTopLeftRadius: 26,
+    borderTopRightRadius: 26,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+  },
+  sheetHandle: {
+    alignSelf: "center",
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    marginBottom: 14,
+  },
+  sheetHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 14,
+    gap: 10,
+  },
+  sheetTitle: {
+    fontSize: 18,
     fontWeight: "800",
-    color: "#18181b",
+    letterSpacing: -0.3,
   },
-
-  emptyText: {
-    marginTop: 5,
-    fontSize: 13,
-    textAlign: "center",
-    color: "#71717a",
+  sheetSub: {
+    marginTop: 2,
+    fontSize: 12,
   },
-
-  hiddenRefresh: {
-    position: "absolute",
-    width: 1,
-    height: 1,
-    opacity: 0,
+  sheetHeaderRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  sortTrack: {
+    flexDirection: "row",
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 3,
+    gap: 2,
+  },
+  sortTab: {
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  sortTabText: {
+    fontSize: 11.5,
+    fontWeight: "700",
+  },
+  sheetCloseBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  sheetList: {
+    gap: 9,
+    paddingBottom: 16,
+  },
+  sheetItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 10,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    gap: 11,
+  },
+  sheetThumb: {
+    width: 52,
+    height: 52,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    resizeMode: "cover",
+  },
+  sheetThumbFallback: {
+    width: 52,
+    height: 52,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  sheetItemBody: {
+    flex: 1,
+    minWidth: 0,
+    gap: 3,
+  },
+  sheetItemName: {
+    flexShrink: 1,
+    fontSize: 14.5,
+    fontWeight: "700",
+  },
+  sheetItemSub: {
+    fontSize: 12,
   },
 });

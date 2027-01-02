@@ -19,7 +19,7 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.locallens.app",
-      "permissions": ["REQUEST_INSTALL_PACKAGES"]
+      "googleServicesFile": "./google-services.json"
     },
 
     "web": {
@@ -33,8 +33,14 @@
         "expo-splash-screen",
         {
           "backgroundColor": "#ffffff",
-          "image": "./assets/images/locallens-logo.png",
+          "image": "./assets/images/splash-logo.png",
           "imageWidth": 180
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#1D4ED8"
         }
       ],
       "expo-secure-store",

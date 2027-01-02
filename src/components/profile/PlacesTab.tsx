@@ -1,4 +1,6 @@
+import { useRouter } from "expo-router";
 import { Edit3, MapPin, MoreVertical, Trash2 } from "lucide-react-native";
+import { useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -7,83 +9,66 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
-import { useRouter } from "expo-router";
-import { useState } from "react";
 
-import { useMyPlaces } from "../../hooks/useMyPlaces";
+import { useAppTheme } from "@/hooks/use-theme";
 import { placesApi } from "../../api/places.api";
+import { useMyPlaces } from "../../hooks/useMyPlaces";
+
+const GAP = 2;
+const MENU_WIDTH = 196;
 
 export default function PlacesTab() {
   const router = useRouter();
+  const { colors, isDark } = useAppTheme();
+  const { width: screenWidth } = useWindowDimensions();
 
   const { data, isLoading, refetch } = useMyPlaces(true);
-
   const places = data?.data ?? [];
 
   const [selectedPlace, setSelectedPlace] = useState<any>(null);
-
-  const [menuPosition, setMenuPosition] = useState({
-    x: 0,
-    y: 0,
-  });
-
+  const [menuPosition, setMenuPosition] = useState({ x: 0, y: 0 });
   const [deleting, setDeleting] = useState(false);
 
-  const closeMenu = () => {
-    if (deleting) {
-      return;
-    }
+  const tileSize = Math.floor((screenWidth - GAP * 2) / 3);
 
+  const closeMenu = () => {
+    if (deleting) return;
     setSelectedPlace(null);
   };
 
   const handleEdit = () => {
-    if (!selectedPlace) {
-      return;
-    }
-
+    if (!selectedPlace) return;
     const placeId = selectedPlace.id;
-
     setSelectedPlace(null);
-
     router.push(`/places/${placeId}/edit` as any);
   };
 
   const handleDelete = () => {
-    if (!selectedPlace || deleting) {
-      return;
-    }
-
+    if (!selectedPlace || deleting) return;
     const place = selectedPlace;
 
     Alert.alert(
       "Delete Place",
       `Are you sure you want to delete "${place.name}"?`,
       [
-        {
-          text: "Cancel",
-          style: "cancel",
-        },
+        { text: "Cancel", style: "cancel" },
         {
           text: "Delete",
           style: "destructive",
           onPress: async () => {
             try {
               setDeleting(true);
-
               await placesApi.remove(place.id);
-
               setSelectedPlace(null);
-
               await refetch();
             } catch (error: any) {
               console.log(
                 "Delete Place Error:",
                 error.response?.data ?? error.message,
               );
-
               Alert.alert(
                 "Delete Failed",
                 error.response?.data?.message ?? "Unable to delete this place.",
@@ -100,9 +85,10 @@ export default function PlacesTab() {
   if (isLoading) {
     return (
       <View style={styles.center}>
-        <ActivityIndicator size="small" />
-
-        <Text style={styles.loadingText}>Loading places...</Text>
+        <ActivityIndicator size="small" color={colors.textMuted} />
+        <Text style={[styles.loadingText, { color: colors.textMuted }]}>
+          Loading places...
+        </Text>
       </View>
     );
   }
@@ -110,11 +96,20 @@ export default function PlacesTab() {
   if (!places.length) {
     return (
       <View style={styles.empty}>
-        <MapPin size={30} strokeWidth={1.5} color="#a1a1aa" />
-
-        <Text style={styles.emptyTitle}>No places added yet</Text>
-
-        <Text style={styles.emptyText}>Places you add will appear here.</Text>
+        <View
+          style={[
+            styles.emptyIcon,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}
+        >
+          <MapPin size={24} strokeWidth={1.6} color={colors.iconMuted} />
+        </View>
+        <Text style={[styles.emptyTitle, { color: colors.text }]}>
+          No places added yet
+        </Text>
+        <Text style={[styles.emptyText, { color: colors.textMuted }]}>
+          Places you contribute will appear here.
+        </Text>
       </View>
     );
   }
@@ -127,18 +122,22 @@ export default function PlacesTab() {
             key={place.id}
             style={({ pressed }) => [
               styles.card,
+              {
+                width: tileSize,
+                height: tileSize,
+                backgroundColor: colors.surface,
+              },
               pressed && styles.cardPressed,
             ]}
             onPress={() => router.push(`/places/${place.slug}` as any)}
           >
-            <Image
-              source={{
-                uri:
-                  place.coverImage ||
-                  "https://placehold.co/400x400/e4e4e7/71717a?text=No+Image",
-              }}
-              style={styles.image}
-            />
+            {place.coverImage ? (
+              <Image source={{ uri: place.coverImage }} style={styles.image} />
+            ) : (
+              <View style={styles.fallbackCover}>
+                <MapPin size={24} strokeWidth={1.6} color={colors.iconMuted} />
+              </View>
+            )}
 
             <View style={styles.overlay} />
 
@@ -146,7 +145,6 @@ export default function PlacesTab() {
               <Text style={styles.placeName} numberOfLines={1}>
                 {place.name}
               </Text>
-
               {place.city ? (
                 <Text style={styles.location} numberOfLines={1}>
                   {place.city}
@@ -157,33 +155,24 @@ export default function PlacesTab() {
 
             <Pressable
               style={styles.menuButton}
+              hitSlop={6}
+              accessibilityLabel="Place options"
               onPress={(event) => {
                 event.stopPropagation();
 
                 event.currentTarget.measureInWindow((x, y, width, height) => {
-                  const menuWidth = 190;
-                  const screenWidth = 400;
-
-                  let menuX = x + width - menuWidth;
-
-                  if (menuX < 8) {
-                    menuX = 8;
+                  let menuX = x + width - MENU_WIDTH;
+                  if (menuX < 10) menuX = 10;
+                  if (menuX + MENU_WIDTH > screenWidth - 10) {
+                    menuX = screenWidth - MENU_WIDTH - 10;
                   }
 
-                  if (menuX + menuWidth > screenWidth - 8) {
-                    menuX = screenWidth - menuWidth - 8;
-                  }
-
-                  setMenuPosition({
-                    x: menuX,
-                    y: y + height + 6,
-                  });
-
+                  setMenuPosition({ x: menuX, y: y + height + 6 });
                   setSelectedPlace(place);
                 });
               }}
             >
-              <MoreVertical size={18} strokeWidth={2} color="#ffffff" />
+              <MoreVertical size={15} strokeWidth={2.2} color="#FFFFFF" />
             </Pressable>
           </Pressable>
         ))}
@@ -204,36 +193,46 @@ export default function PlacesTab() {
               {
                 left: menuPosition.x,
                 top: menuPosition.y,
+                backgroundColor: isDark
+                  ? colors.surface
+                  : colors.surfaceElevated,
+                borderColor: colors.border,
               },
             ]}
           >
-            <Text style={styles.menuTitle} numberOfLines={1}>
+            <Text
+              style={[
+                styles.menuTitle,
+                { color: colors.text, borderBottomColor: colors.border },
+              ]}
+              numberOfLines={1}
+            >
               {selectedPlace?.name}
             </Text>
 
             <Pressable
               style={({ pressed }) => [
                 styles.menuItem,
-                pressed && styles.menuItemPressed,
+                pressed && { backgroundColor: colors.surfacePressed },
               ]}
               onPress={handleEdit}
             >
-              <Edit3 size={18} strokeWidth={1.8} color="#18181b" />
-
-              <Text style={styles.menuItemText}>Edit Place</Text>
+              <Edit3 size={17} strokeWidth={1.9} color={colors.icon} />
+              <Text style={[styles.menuItemText, { color: colors.text }]}>
+                Edit Place
+              </Text>
             </Pressable>
 
             <Pressable
               style={({ pressed }) => [
                 styles.menuItem,
-                pressed && styles.menuItemPressed,
+                pressed && { backgroundColor: colors.surfacePressed },
               ]}
               onPress={handleDelete}
               disabled={deleting}
             >
-              <Trash2 size={18} strokeWidth={1.8} color="#dc2626" />
-
-              <Text style={[styles.menuItemText, styles.deleteText]}>
+              <Trash2 size={17} strokeWidth={1.9} color={colors.danger} />
+              <Text style={[styles.menuItemText, { color: colors.danger }]}>
                 {deleting ? "Deleting..." : "Delete Place"}
               </Text>
             </Pressable>
@@ -248,154 +247,131 @@ const styles = StyleSheet.create({
   grid: {
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 4,
-    paddingTop: 6,
-    paddingBottom: 120,
+    gap: GAP,
+    paddingTop: GAP,
+    paddingBottom: 32,
   },
-
   card: {
-    width: "32.4%",
-    aspectRatio: 1,
     overflow: "hidden",
-    borderRadius: 14,
-    backgroundColor: "#f4f4f5",
+    position: "relative",
   },
-
   cardPressed: {
-    opacity: 0.8,
+    opacity: 0.82,
   },
-
   image: {
     width: "100%",
     height: "100%",
+    resizeMode: "cover",
   },
-
+  fallbackCover: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingBottom: 18,
+  },
   overlay: {
     position: "absolute",
     left: 0,
     right: 0,
     bottom: 0,
-    height: "55%",
-    backgroundColor: "rgba(0,0,0,0.35)",
+    height: "56%",
+    backgroundColor: "rgba(0, 0, 0, 0.48)",
   },
-
   info: {
     position: "absolute",
     left: 8,
     right: 8,
     bottom: 8,
   },
-
   placeName: {
     fontSize: 12,
-    fontWeight: "600",
-    color: "#ffffff",
+    fontWeight: "700",
+    color: "#FFFFFF",
   },
-
   location: {
-    marginTop: 2,
-    fontSize: 9,
-    color: "#e4e4e7",
+    marginTop: 1,
+    fontSize: 10,
+    color: "rgba(255, 255, 255, 0.82)",
   },
-
   menuButton: {
     position: "absolute",
     top: 6,
     right: 6,
-    width: 28,
-    height: 28,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 999,
-    backgroundColor: "rgba(0,0,0,0.5)",
+    backgroundColor: "rgba(0, 0, 0, 0.6)",
   },
-
   modalRoot: {
     flex: 1,
   },
-
   modalBackdrop: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: "rgba(0,0,0,0.12)",
+    backgroundColor: "rgba(0, 0, 0, 0.2)",
   },
-
   menu: {
     position: "absolute",
-    width: 190,
-    paddingVertical: 7,
+    width: MENU_WIDTH,
     borderRadius: 14,
-    backgroundColor: "#ffffff",
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: "hidden",
     shadowColor: "#000000",
-    shadowOffset: {
-      width: 0,
-      height: 5,
-    },
-    shadowOpacity: 0.15,
-    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.18,
+    shadowRadius: 14,
     elevation: 8,
   },
-
   menuTitle: {
-    paddingHorizontal: 15,
-    paddingTop: 9,
-    paddingBottom: 9,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
     fontSize: 13,
     fontWeight: "700",
-    color: "#18181b",
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
-
   menuItem: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 11,
-    paddingHorizontal: 15,
+    gap: 10,
+    paddingHorizontal: 14,
     paddingVertical: 12,
   },
-
-  menuItemPressed: {
-    backgroundColor: "#f4f4f5",
-  },
-
   menuItemText: {
     fontSize: 14,
-    fontWeight: "500",
-    color: "#18181b",
+    fontWeight: "600",
   },
-
-  deleteText: {
-    color: "#dc2626",
-  },
-
   center: {
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: 40,
+    paddingVertical: 44,
   },
-
   loadingText: {
     marginTop: 8,
     fontSize: 12,
-    color: "#71717a",
   },
-
   empty: {
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 30,
-    paddingVertical: 60,
+    paddingHorizontal: 32,
+    paddingVertical: 56,
   },
-
+  emptyIcon: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   emptyTitle: {
-    marginTop: 12,
+    marginTop: 14,
     fontSize: 16,
-    fontWeight: "600",
-    color: "#18181b",
+    fontWeight: "700",
   },
-
   emptyText: {
     marginTop: 5,
     fontSize: 13,
-    color: "#71717a",
     textAlign: "center",
   },
 });

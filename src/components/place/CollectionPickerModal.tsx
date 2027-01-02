@@ -1,4 +1,6 @@
-import { Bookmark, Check, FolderPlus, X } from "lucide-react-native";
+import { useQueries, useQueryClient } from "@tanstack/react-query";
+import { Check, Folder, FolderPlus, Plus, X } from "lucide-react-native";
+import { useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -9,13 +11,14 @@ import {
   Text,
   View,
 } from "react-native";
-import { useState } from "react";
-import { useQueries, useQueryClient } from "@tanstack/react-query";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { useMyCollections } from "../../hooks/useMyCollections";
-import { collectionApi } from "../../api/collection.api";
-import { useAddPlaceToCollection } from "../../hooks/useAddPlaceToCollection";
+import { collectionApi } from "@/api/collection.api";
+import { useAppTheme } from "@/hooks/use-theme";
+import { useMyCollections } from "@/hooks/useMyCollections";
 import CreateCollectionModal from "./CreateCollectionModal";
+
+const BRAND_BLUE = "#1D4ED8";
 
 interface CollectionPickerModalProps {
   visible: boolean;
@@ -28,12 +31,16 @@ export default function CollectionPickerModal({
   placeId,
   onClose,
 }: CollectionPickerModalProps) {
-  const { data, isLoading, isError } = useMyCollections();
-
-  const [showCreate, setShowCreate] = useState(false);
-
-  const addPlace = useAddPlaceToCollection();
+  const { colors, isDark } = useAppTheme();
+  const insets = useSafeAreaInsets();
   const queryClient = useQueryClient();
+
+  const { data, isLoading, isError } = useMyCollections();
+  const [showCreate, setShowCreate] = useState(false);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+
+  const accentBg = isDark ? "#FFFFFF" : BRAND_BLUE;
+  const accentFg = isDark ? "#0A0A0A" : "#FFFFFF";
 
   const collections = data?.data ?? [];
 
@@ -48,37 +55,33 @@ export default function CollectionPickerModal({
     isLoading: boolean;
   }>;
 
-  const handleSelect = async (
+  const handleToggle = async (
     collectionId: string,
     isInCollection: boolean,
   ) => {
-    if (addPlace.isPending) return;
+    if (togglingId) return;
 
     try {
+      setTogglingId(collectionId);
+
       if (isInCollection) {
         await collectionApi.removePlace(collectionId, placeId);
       } else {
         await collectionApi.addPlace(collectionId, placeId);
       }
 
-      await queryClient.invalidateQueries({
-        queryKey: ["collections"],
-      });
-
-      await queryClient.invalidateQueries({
-        queryKey: ["collection", collectionId],
-      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["my-collections"] }),
+        queryClient.invalidateQueries({ queryKey: ["collections"] }),
+        queryClient.invalidateQueries({
+          queryKey: ["collection", collectionId],
+        }),
+      ]);
     } catch (error: any) {
       console.log("Collection Error:", error.response?.data ?? error.message);
+    } finally {
+      setTogglingId(null);
     }
-  };
-
-  const handleCreateNew = () => {
-    setShowCreate(true);
-  };
-
-  const handleCollectionCreated = () => {
-    setShowCreate(false);
   };
 
   return (
@@ -92,144 +95,234 @@ export default function CollectionPickerModal({
         <View style={styles.container}>
           <Pressable style={styles.backdrop} onPress={onClose} />
 
-          <View style={styles.sheet}>
-            <View style={styles.handle} />
+          <View
+            style={[
+              styles.sheet,
+              {
+                backgroundColor: colors.background,
+                borderColor: colors.border,
+                paddingBottom: Math.max(insets.bottom, 20),
+              },
+            ]}
+          >
+            <View
+              style={[
+                styles.handle,
+                { backgroundColor: colors.borderStrong },
+              ]}
+            />
 
             <View style={styles.header}>
-              <View>
-                <Text style={styles.title}>Save to Collection</Text>
-
-                <Text style={styles.subtitle}>
-                  Choose where to save this place
+              <View style={styles.headerText}>
+                <Text style={[styles.title, { color: colors.text }]}>
+                  Save to Collection
+                </Text>
+                <Text style={[styles.subtitle, { color: colors.textMuted }]}>
+                  Choose one or more collections
                 </Text>
               </View>
 
-              <Pressable style={styles.closeButton} onPress={onClose}>
-                <X size={20} strokeWidth={2} color="#18181b" />
+              <Pressable
+                onPress={onClose}
+                hitSlop={10}
+                accessibilityLabel="Close"
+                style={({ pressed }) => [
+                  styles.closeBtn,
+                  {
+                    backgroundColor: pressed
+                      ? colors.surfacePressed
+                      : colors.surface,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                <X size={18} strokeWidth={2.2} color={colors.text} />
               </Pressable>
             </View>
 
-            <Pressable style={styles.createButton} onPress={handleCreateNew}>
-              <View style={styles.createIcon}>
-                <FolderPlus size={20} strokeWidth={1.9} color="#2563eb" />
+            <Pressable
+              onPress={() => setShowCreate(true)}
+              style={({ pressed }) => [
+                styles.createRow,
+                {
+                  backgroundColor: pressed
+                    ? colors.surfacePressed
+                    : colors.surface,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              <View
+                style={[styles.createIcon, { backgroundColor: accentBg }]}
+              >
+                <Plus size={18} strokeWidth={2.4} color={accentFg} />
               </View>
 
-              <View style={styles.createContent}>
-                <Text style={styles.createTitle}>Create New Collection</Text>
-
-                <Text style={styles.createSubtitle}>
-                  Organize your favorite places
+              <View style={styles.createBody}>
+                <Text style={[styles.createTitle, { color: colors.text }]}>
+                  New Collection
+                </Text>
+                <Text
+                  style={[styles.createSubtitle, { color: colors.textMuted }]}
+                >
+                  Create a list to organize your places
                 </Text>
               </View>
             </Pressable>
 
-            <View style={styles.divider} />
+            <View
+              style={[styles.divider, { backgroundColor: colors.border }]}
+            />
 
             {isLoading ? (
               <View style={styles.center}>
-                <ActivityIndicator size="small" color="#2563eb" />
-
-                <Text style={styles.loadingText}>Loading collections...</Text>
+                <ActivityIndicator size="small" color={accentBg} />
+                <Text style={[styles.stateText, { color: colors.textMuted }]}>
+                  Loading collections...
+                </Text>
               </View>
             ) : isError ? (
               <View style={styles.center}>
-                <Text style={styles.errorText}>
-                  Couldn't load your collections.
+                <Text style={[styles.stateText, { color: colors.textMuted }]}>
+                  Couldn&apos;t load your collections.
                 </Text>
               </View>
             ) : collections.length === 0 ? (
               <View style={styles.emptyState}>
-                <View style={styles.emptyIcon}>
-                  <FolderPlus size={25} strokeWidth={1.7} color="#71717a" />
+                <View
+                  style={[
+                    styles.emptyIcon,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
+                  <FolderPlus
+                    size={22}
+                    strokeWidth={1.7}
+                    color={colors.iconMuted}
+                  />
                 </View>
-
-                <Text style={styles.emptyTitle}>No collections yet</Text>
-
-                <Text style={styles.emptyText}>
-                  Create your first collection to start saving places.
+                <Text style={[styles.emptyTitle, { color: colors.text }]}>
+                  No collections yet
+                </Text>
+                <Text style={[styles.emptyText, { color: colors.textMuted }]}>
+                  Create your first collection above to start saving places.
                 </Text>
               </View>
             ) : (
               <ScrollView
                 showsVerticalScrollIndicator={false}
-                contentContainerStyle={styles.collectionList}
+                contentContainerStyle={styles.listContent}
               >
                 {collections.map((collection: any, index: number) => {
-                  const collectionData =
+                  const detail =
                     collectionDetails[index]?.data?.data ??
                     collectionDetails[index]?.data ??
                     null;
 
                   const isInCollection =
-                    collectionData?.places?.some(
+                    detail?.places?.some(
                       (item: any) => item.place?.id === placeId,
                     ) ?? false;
 
-                  const isLoadingCollection =
-                    collectionDetails[index]?.isLoading;
-
-                  const isChanging =
-                    addPlace.isPending &&
-                    addPlace.variables?.collectionId === collection.id;
+                  const isChecking = collectionDetails[index]?.isLoading;
+                  const isUpdating = togglingId === collection.id;
+                  const count = collection.placesCount ?? 0;
 
                   return (
                     <Pressable
                       key={collection.id}
-                      style={styles.collectionItem}
                       onPress={() =>
-                        handleSelect(collection.id, isInCollection)
+                        handleToggle(collection.id, isInCollection)
                       }
-                      disabled={addPlace.isPending || isLoadingCollection}
+                      disabled={Boolean(togglingId) || isChecking}
+                      style={({ pressed }) => [
+                        styles.collectionRow,
+                        {
+                          backgroundColor: pressed
+                            ? colors.surface
+                            : "transparent",
+                        },
+                      ]}
                     >
-                      <View
-                        style={[
-                          styles.selectButton,
-                          isInCollection && styles.selectButtonActive,
-                        ]}
-                      >
-                        {isChanging || isLoadingCollection ? (
-                          <ActivityIndicator
-                            size="small"
-                            color={isInCollection ? "#18181b" : "#2563eb"}
-                          />
-                        ) : (
-                          <Bookmark
-                            size={21}
+                      {collection.coverImage ? (
+                        <Image
+                          source={{ uri: collection.coverImage }}
+                          style={[
+                            styles.thumb,
+                            {
+                              backgroundColor: colors.surface,
+                              borderColor: colors.border,
+                            },
+                          ]}
+                        />
+                      ) : (
+                        <View
+                          style={[
+                            styles.thumbFallback,
+                            {
+                              backgroundColor: colors.surface,
+                              borderColor: colors.border,
+                            },
+                          ]}
+                        >
+                          <Folder
+                            size={19}
                             strokeWidth={1.8}
-                            color={isInCollection ? "#18181b" : "#a1a1aa"}
-                            fill={isInCollection ? "#18181b" : "transparent"}
+                            color={colors.iconMuted}
                           />
-                        )}
-                      </View>
+                        </View>
+                      )}
 
                       <View style={styles.collectionInfo}>
-                        <Text style={styles.collectionName} numberOfLines={1}>
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.collectionName,
+                            { color: colors.text },
+                          ]}
+                        >
+                          {collection.emoji ? `${collection.emoji} ` : ""}
                           {collection.name}
                         </Text>
-
-                        <Text style={styles.collectionCount}>
-                          {collection.placesCount ?? 0}{" "}
-                          {collection.placesCount === 1 ? "place" : "places"}
+                        <Text
+                          style={[
+                            styles.collectionCount,
+                            { color: colors.textMuted },
+                          ]}
+                        >
+                          {count} {count === 1 ? "place" : "places"}
                         </Text>
                       </View>
 
                       <View
                         style={[
-                          styles.selectButton,
-                          isInCollection && styles.selectButtonActive,
+                          styles.checkCircle,
+                          isInCollection
+                            ? {
+                                backgroundColor: accentBg,
+                                borderColor: accentBg,
+                              }
+                            : {
+                                backgroundColor: "transparent",
+                                borderColor: colors.borderStrong,
+                              },
                         ]}
                       >
-                        {isChanging || isLoadingCollection ? (
+                        {isUpdating || isChecking ? (
                           <ActivityIndicator
                             size="small"
-                            color={isInCollection ? "#18181b" : "#2563eb"}
+                            color={isInCollection ? accentFg : accentBg}
                           />
-                        ) : (
+                        ) : isInCollection ? (
                           <Check
-                            size={21}
-                            color={isInCollection ? "#ccbf02" : "#a1a1aa"}
+                            size={15}
+                            strokeWidth={2.6}
+                            color={accentFg}
                           />
-                        )}
+                        ) : null}
                       </View>
                     </Pressable>
                   );
@@ -243,7 +336,11 @@ export default function CollectionPickerModal({
       <CreateCollectionModal
         visible={showCreate}
         onClose={() => setShowCreate(false)}
-        onCreated={handleCollectionCreated}
+        onCreated={() => {
+          setShowCreate(false);
+          queryClient.invalidateQueries({ queryKey: ["my-collections"] });
+          queryClient.invalidateQueries({ queryKey: ["collections"] });
+        }}
       />
     </>
   );
@@ -254,199 +351,159 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: "flex-end",
   },
-
   backdrop: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: "rgba(0,0,0,0.45)",
+    backgroundColor: "rgba(0, 0, 0, 0.52)",
   },
-
   sheet: {
-    maxHeight: "78%",
+    maxHeight: "80%",
     paddingHorizontal: 18,
     paddingTop: 10,
-    paddingBottom: 30,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    backgroundColor: "#ffffff",
+    borderTopLeftRadius: 26,
+    borderTopRightRadius: 26,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
-
   handle: {
     alignSelf: "center",
-    width: 42,
+    width: 38,
     height: 4,
-    marginBottom: 18,
-    borderRadius: 4,
-    backgroundColor: "#d4d4d8",
+    borderRadius: 2,
+    marginBottom: 16,
   },
-
   header: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: 12,
   },
-
+  headerText: {
+    flex: 1,
+  },
   title: {
-    fontSize: 20,
-    fontWeight: "700",
-    color: "#18181b",
+    fontSize: 19,
+    fontWeight: "800",
+    letterSpacing: -0.4,
   },
-
   subtitle: {
-    marginTop: 4,
+    marginTop: 3,
     fontSize: 13,
-    color: "#71717a",
   },
-
-  closeButton: {
-    width: 38,
-    height: 38,
+  closeBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 19,
-    backgroundColor: "#f4f4f5",
   },
-
-  createButton: {
+  createRow: {
+    marginTop: 16,
     flexDirection: "row",
     alignItems: "center",
-    marginTop: 18,
-    padding: 13,
-    borderWidth: 1,
-    borderColor: "#dbeafe",
-    borderRadius: 14,
-    backgroundColor: "#eff6ff",
+    padding: 12,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    gap: 12,
   },
-
   createIcon: {
-    width: 42,
-    height: 42,
+    width: 40,
+    height: 40,
+    borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 11,
-    backgroundColor: "#ffffff",
   },
-
-  createContent: {
+  createBody: {
     flex: 1,
-    marginLeft: 12,
   },
-
   createTitle: {
-    fontSize: 14,
+    fontSize: 14.5,
     fontWeight: "700",
-    color: "#18181b",
   },
-
   createSubtitle: {
-    marginTop: 3,
+    marginTop: 2,
     fontSize: 12,
-    color: "#71717a",
   },
-
   divider: {
-    height: 1,
-    marginVertical: 17,
-    backgroundColor: "#e4e4e7",
+    height: StyleSheet.hairlineWidth,
+    marginVertical: 14,
   },
-
-  collectionList: {
+  listContent: {
     paddingBottom: 10,
+    gap: 4,
   },
-
-  collectionItem: {
+  collectionRow: {
     flexDirection: "row",
     alignItems: "center",
     paddingVertical: 8,
+    paddingHorizontal: 6,
+    borderRadius: 14,
+    gap: 12,
   },
-
-  collectionCover: {
-    width: 54,
-    height: 54,
+  thumb: {
+    width: 48,
+    height: 48,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  thumbFallback: {
+    width: 48,
+    height: 48,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: "center",
     justifyContent: "center",
-    overflow: "hidden",
-    borderRadius: 11,
-    backgroundColor: "#f4f4f5",
   },
-
-  coverImage: {
-    width: "100%",
-    height: "100%",
-  },
-
   collectionInfo: {
     flex: 1,
-    marginLeft: 12,
+    minWidth: 0,
   },
-
   collectionName: {
     fontSize: 15,
     fontWeight: "600",
-    color: "#18181b",
   },
-
   collectionCount: {
-    marginTop: 4,
+    marginTop: 2,
     fontSize: 12,
-    color: "#71717a",
   },
-
-  selectButton: {
-    width: 38,
-    height: 38,
+  checkCircle: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: 1.5,
     alignItems: "center",
     justifyContent: "center",
   },
-
-  selectButtonActive: {
-    borderRadius: 19,
-    backgroundColor: "#f4f4f5",
-  },
-
   center: {
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: 35,
+    paddingVertical: 36,
+    gap: 10,
   },
-
-  loadingText: {
-    marginTop: 9,
-    fontSize: 12,
-    color: "#71717a",
-  },
-
-  errorText: {
+  stateText: {
     fontSize: 13,
-    color: "#71717a",
   },
-
   emptyState: {
     alignItems: "center",
-    paddingVertical: 25,
-    paddingHorizontal: 30,
+    paddingVertical: 28,
+    paddingHorizontal: 24,
   },
-
   emptyIcon: {
     width: 52,
     height: 52,
+    borderRadius: 26,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 26,
-    backgroundColor: "#f4f4f5",
   },
-
   emptyTitle: {
     marginTop: 12,
     fontSize: 15,
     fontWeight: "700",
-    color: "#18181b",
   },
-
   emptyText: {
-    marginTop: 5,
-    fontSize: 12,
+    marginTop: 4,
+    fontSize: 12.5,
     lineHeight: 18,
     textAlign: "center",
-    color: "#71717a",
   },
 });

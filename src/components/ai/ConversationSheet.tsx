@@ -1,19 +1,29 @@
 import {
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
-import {
   MessageSquare,
   Plus,
+  Search,
   Sparkles,
   Trash2,
   X,
 } from "lucide-react-native";
-import type { Conversation } from "../../api/conversation.api";
+import { useMemo, useState } from "react";
+import {
+  Alert,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import type { Conversation } from "@/api/conversation.api";
+import { useAppTheme } from "@/hooks/use-theme";
+
+const BRAND_BLUE = "#1D4ED8";
 
 interface ConversationSheetProps {
   visible: boolean;
@@ -25,7 +35,27 @@ interface ConversationSheetProps {
   onDelete: (id: string) => void;
 }
 
-const ConversationSheet = ({
+const getStartOfDay = (date: Date) =>
+  new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+
+const getConversationDate = (conversation: any): Date | null => {
+  const raw = conversation?.updatedAt ?? conversation?.createdAt;
+  if (!raw) return null;
+  const parsed = new Date(raw);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+};
+
+const formatChatTime = (date: Date | null) => {
+  if (!date) return "";
+  const todayStart = getStartOfDay(new Date());
+  const dateStart = getStartOfDay(date);
+  if (dateStart >= todayStart) {
+    return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  }
+  return date.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+};
+
+export default function ConversationSheet({
   visible,
   conversations,
   activeConversationId,
@@ -33,375 +63,529 @@ const ConversationSheet = ({
   onNewChat,
   onSelect,
   onDelete,
-}: ConversationSheetProps) => {
-  const groupConversations = () => {
+}: ConversationSheetProps) {
+  const { colors, isDark } = useAppTheme();
+  const insets = useSafeAreaInsets();
+  const [search, setSearch] = useState("");
+
+  const accentBg = isDark ? "#FFFFFF" : BRAND_BLUE;
+  const accentFg = isDark ? "#0A0A0A" : "#FFFFFF";
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return conversations;
+    return conversations.filter((c) =>
+      (c.title ?? "").toLowerCase().includes(q),
+    );
+  }, [conversations, search]);
+
+  const sections = useMemo(() => {
     const today: Conversation[] = [];
     const yesterday: Conversation[] = [];
+    const thisWeek: Conversation[] = [];
     const older: Conversation[] = [];
+    const recent: Conversation[] = [];
 
-    const now = new Date();
+    const todayStart = getStartOfDay(new Date());
+    const dayMs = 1000 * 60 * 60 * 24;
 
-    conversations.forEach((conversation) => {
-      const date = new Date(conversation.updatedAt);
+    filtered.forEach((conversation) => {
+      const date = getConversationDate(conversation);
+      if (!date) {
+        recent.push(conversation);
+        return;
+      }
 
-      const diff = Math.floor(
-        (now.getTime() - date.getTime()) /
-          (1000 * 60 * 60 * 24),
-      );
+      const dayDiff = Math.round((todayStart - getStartOfDay(date)) / dayMs);
 
-      if (diff === 0) {
+      if (dayDiff <= 0) {
         today.push(conversation);
-      } else if (diff === 1) {
+      } else if (dayDiff === 1) {
         yesterday.push(conversation);
+      } else if (dayDiff <= 7) {
+        thisWeek.push(conversation);
       } else {
         older.push(conversation);
       }
     });
 
-    return {
-      today,
-      yesterday,
-      older,
-    };
+    return [
+      { title: "TODAY", items: today },
+      { title: "YESTERDAY", items: yesterday },
+      { title: "THIS WEEK", items: thisWeek },
+      { title: "RECENT", items: recent },
+      { title: "OLDER", items: older },
+    ].filter((s) => s.items.length > 0);
+  }, [filtered]);
+
+  const handleConfirmDelete = (conversation: Conversation) => {
+    Alert.alert(
+      "Delete Conversation",
+      `Remove "${conversation.title || "this chat"}" from your history?`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: () => onDelete(conversation.id),
+        },
+      ],
+    );
   };
-
-  const grouped = groupConversations();
-
-  const sections = [
-    {
-      title: "Today",
-      items: grouped.today,
-    },
-    {
-      title: "Yesterday",
-      items: grouped.yesterday,
-    },
-    {
-      title: "Older",
-      items: grouped.older,
-    },
-  ];
 
   return (
     <Modal
       visible={visible}
       transparent
+      statusBarTranslucent
       animationType="slide"
       onRequestClose={onClose}
     >
       <View style={styles.overlay}>
-        <Pressable
-          style={styles.backdrop}
-          onPress={onClose}
-        />
+        <Pressable style={styles.backdrop} onPress={onClose} />
 
-        <View style={styles.sheet}>
-          <View style={styles.handle} />
+        <View
+          style={[
+            styles.sheet,
+            {
+              backgroundColor: colors.background,
+              borderColor: colors.border,
+              paddingBottom: Math.max(insets.bottom, 22),
+            },
+          ]}
+        >
+          <View
+            style={[styles.handle, { backgroundColor: colors.borderStrong }]}
+          />
 
+          {/* Header */}
           <View style={styles.header}>
-            <View style={styles.titleContainer}>
-              <View style={styles.logoContainer}>
-                <Sparkles
-                  size={17}
-                  color="#2563eb"
-                  fill="#2563eb"
-                />
+            <View style={styles.titleWrap}>
+              <View
+                style={[
+                  styles.logoBox,
+                  {
+                    backgroundColor: colors.surface,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                <Sparkles size={16} strokeWidth={2.2} color={accentBg} />
               </View>
-
-              <Text style={styles.title}>
-                LocalLens AI
-              </Text>
+              <View>
+                <Text style={[styles.title, { color: colors.text }]}>
+                  Conversations
+                </Text>
+                <Text style={[styles.subtitle, { color: colors.textMuted }]}>
+                  {conversations.length}{" "}
+                  {conversations.length === 1 ? "saved chat" : "saved chats"}
+                </Text>
+              </View>
             </View>
 
-            <Pressable
-              onPress={onClose}
-              style={styles.closeButton}
-              hitSlop={10}
-            >
-              <X
-                size={21}
-                color="#52525b"
-              />
-            </Pressable>
+            <View style={styles.headerActions}>
+              <Pressable
+                onPress={() => {
+                  setSearch("");
+                  onNewChat();
+                }}
+                style={({ pressed }) => [
+                  styles.newPill,
+                  {
+                    backgroundColor: accentBg,
+                    opacity: pressed ? 0.85 : 1,
+                  },
+                ]}
+              >
+                <Plus size={15} strokeWidth={2.5} color={accentFg} />
+                <Text style={[styles.newPillText, { color: accentFg }]}>
+                  New
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={onClose}
+                hitSlop={10}
+                accessibilityLabel="Close history"
+                style={({ pressed }) => [
+                  styles.closeBtn,
+                  {
+                    backgroundColor: pressed
+                      ? colors.surfacePressed
+                      : colors.surface,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                <X size={17} strokeWidth={2.2} color={colors.text} />
+              </Pressable>
+            </View>
           </View>
 
-          <Pressable
-            onPress={onNewChat}
-            style={styles.newChatButton}
-          >
-            <Plus
-              size={19}
-              color="#ffffff"
-            />
+          {/* Search Bar */}
+          {conversations.length > 3 ? (
+            <View
+              style={[
+                styles.searchBar,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              <Search size={15} strokeWidth={2} color={colors.iconMuted} />
+              <TextInput
+                value={search}
+                onChangeText={setSearch}
+                placeholder="Search past chats..."
+                placeholderTextColor={colors.textMuted}
+                style={[styles.searchInput, { color: colors.text }]}
+              />
+              {search.length > 0 ? (
+                <Pressable onPress={() => setSearch("")} hitSlop={8}>
+                  <X size={15} strokeWidth={2.2} color={colors.iconMuted} />
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
 
-            <Text style={styles.newChatText}>
-              New Chat
-            </Text>
-          </Pressable>
-
+          {/* Conversation List */}
           <ScrollView
             showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.list}
           >
-            {sections.map(
-              (section) =>
-                section.items.length > 0 && (
-                  <View
-                    key={section.title}
-                    style={styles.section}
-                  >
-                    <Text style={styles.sectionTitle}>
-                      {section.title}
-                    </Text>
+            {sections.map((section) => (
+              <View key={section.title} style={styles.section}>
+                <Text
+                  style={[styles.sectionLabel, { color: colors.textMuted }]}
+                >
+                  {section.title}
+                </Text>
 
-                    {section.items.map(
-                      (conversation) => {
-                        const active =
-                          activeConversationId ===
-                          conversation.id;
+                <View
+                  style={[
+                    styles.groupCard,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
+                  {section.items.map((conversation, index) => {
+                    const active = activeConversationId === conversation.id;
+                    const isLast = index === section.items.length - 1;
+                    const timeLabel = formatChatTime(
+                      getConversationDate(conversation),
+                    );
 
-                        return (
-                          <View
-                            key={conversation.id}
-                            style={[
-                              styles.conversation,
-                              active &&
-                                styles.activeConversation,
-                            ]}
+                    return (
+                      <View key={conversation.id}>
+                        <View
+                          style={[
+                            styles.row,
+                            active && {
+                              backgroundColor: isDark
+                                ? "rgba(255, 255, 255, 0.08)"
+                                : "rgba(29, 78, 216, 0.07)",
+                            },
+                          ]}
+                        >
+                          <Pressable
+                            onPress={() => {
+                              setSearch("");
+                              onSelect(conversation.id);
+                            }}
+                            style={styles.rowMain}
                           >
-                            <Pressable
-                              onPress={() =>
-                                onSelect(
-                                  conversation.id,
-                                )
-                              }
-                              style={styles.conversationButton}
+                            <View
+                              style={[
+                                styles.rowIconBox,
+                                {
+                                  backgroundColor: colors.background,
+                                  borderColor: colors.border,
+                                },
+                              ]}
                             >
                               <MessageSquare
-                                size={18}
-                                color={
-                                  active
-                                    ? "#2563eb"
-                                    : "#71717a"
-                                }
+                                size={15}
+                                strokeWidth={active ? 2.2 : 1.9}
+                                color={active ? accentBg : colors.iconMuted}
                               />
+                            </View>
 
+                            <View style={styles.rowTextWrap}>
                               <Text
                                 numberOfLines={1}
                                 style={[
-                                  styles.conversationTitle,
-                                  active &&
-                                    styles.activeConversationTitle,
+                                  styles.rowTitle,
+                                  {
+                                    color: active ? accentBg : colors.text,
+                                    fontWeight: active ? "700" : "600",
+                                  },
                                 ]}
                               >
-                                {conversation.title}
+                                {conversation.title || "Untitled conversation"}
                               </Text>
-                            </Pressable>
+                              {timeLabel ? (
+                                <Text
+                                  style={[
+                                    styles.rowTime,
+                                    { color: colors.textMuted },
+                                  ]}
+                                >
+                                  {timeLabel}
+                                </Text>
+                              ) : null}
+                            </View>
+                          </Pressable>
 
-                            <Pressable
-                              onPress={() =>
-                                onDelete(
-                                  conversation.id,
-                                )
-                              }
-                              style={
-                                styles.deleteButton
-                              }
-                              hitSlop={8}
-                            >
-                              <Trash2
-                                size={17}
-                                color="#71717a"
-                              />
-                            </Pressable>
-                          </View>
-                        );
-                      },
-                    )}
-                  </View>
-                ),
-            )}
+                          <Pressable
+                            onPress={() => handleConfirmDelete(conversation)}
+                            hitSlop={8}
+                            accessibilityLabel="Delete conversation"
+                            style={({ pressed }) => [
+                              styles.deleteBtn,
+                              pressed && { opacity: 0.6 },
+                            ]}
+                          >
+                            <Trash2
+                              size={16}
+                              strokeWidth={1.9}
+                              color={colors.iconMuted}
+                            />
+                          </Pressable>
+                        </View>
 
-            {conversations.length === 0 && (
+                        {!isLast ? (
+                          <View
+                            style={[
+                              styles.divider,
+                              { backgroundColor: colors.border },
+                            ]}
+                          />
+                        ) : null}
+                      </View>
+                    );
+                  })}
+                </View>
+              </View>
+            ))}
+
+            {sections.length === 0 ? (
               <View style={styles.empty}>
-                <MessageSquare
-                  size={42}
-                  color="#d4d4d8"
-                />
-
-                <Text style={styles.emptyTitle}>
-                  No conversations yet
+                <View
+                  style={[
+                    styles.emptyCircle,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
+                  <MessageSquare
+                    size={22}
+                    strokeWidth={1.7}
+                    color={colors.iconMuted}
+                  />
+                </View>
+                <Text style={[styles.emptyTitle, { color: colors.text }]}>
+                  {search.trim()
+                    ? "No matching chats"
+                    : "No conversations yet"}
                 </Text>
-
-                <Text style={styles.emptyText}>
-                  Start a new chat with LocalLens AI.
+                <Text style={[styles.emptySub, { color: colors.textMuted }]}>
+                  {search.trim()
+                    ? "Try a different keyword."
+                    : "Start asking LocalLens AI to discover great spots nearby."}
                 </Text>
               </View>
-            )}
+            ) : null}
           </ScrollView>
         </View>
       </View>
     </Modal>
   );
-};
-
-export default ConversationSheet;
+}
 
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
     justifyContent: "flex-end",
   },
-
   backdrop: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: "rgba(0, 0, 0, 0.4)",
+    backgroundColor: "rgba(0, 0, 0, 0.52)",
   },
-
   sheet: {
-    maxHeight: "85%",
-    backgroundColor: "#ffffff",
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
+    maxHeight: "82%",
+    minHeight: 300,
+    borderTopLeftRadius: 26,
+    borderTopRightRadius: 26,
+    borderTopWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 16,
     paddingTop: 10,
-    paddingBottom: 30,
   },
-
   handle: {
     alignSelf: "center",
-    width: 42,
+    width: 38,
     height: 4,
-    marginBottom: 16,
-    backgroundColor: "#d4d4d8",
-    borderRadius: 999,
+    borderRadius: 2,
+    marginBottom: 14,
   },
-
   header: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 18,
+    marginBottom: 16,
+    gap: 10,
   },
-
-  titleContainer: {
+  titleWrap: {
+    flex: 1,
     flexDirection: "row",
     alignItems: "center",
-    gap: 9,
+    gap: 10,
   },
-
-  logoContainer: {
-    width: 34,
-    height: 34,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#eff6ff",
-    borderRadius: 17,
-  },
-
-  title: {
-    fontSize: 18,
-    fontWeight: "700",
-    color: "#2563eb",
-  },
-
-  closeButton: {
+  logoBox: {
     width: 38,
     height: 38,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#f4f4f5",
-    borderRadius: 19,
   },
-
-  newChatButton: {
-    height: 48,
+  title: {
+    fontSize: 17.5,
+    fontWeight: "800",
+    letterSpacing: -0.3,
+  },
+  subtitle: {
+    marginTop: 1,
+    fontSize: 12,
+  },
+  headerActions: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
     gap: 8,
-    marginBottom: 22,
-    backgroundColor: "#2563eb",
-    borderRadius: 16,
   },
-
-  newChatText: {
-    fontSize: 15,
-    fontWeight: "600",
-    color: "#ffffff",
+  newPill: {
+    height: 34,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
   },
-
+  newPillText: {
+    fontSize: 13,
+    fontWeight: "700",
+    ...(Platform.OS === "android" ? { includeFontPadding: false } : {}),
+  },
+  closeBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  searchBar: {
+    height: 42,
+    borderRadius: 13,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginBottom: 14,
+  },
+  searchInput: {
+    flex: 1,
+    height: "100%",
+    fontSize: 13.5,
+    paddingVertical: 0,
+    ...(Platform.OS === "android" ? { includeFontPadding: false } : {}),
+  },
   list: {
-    paddingBottom: 20,
+    paddingBottom: 16,
   },
-
   section: {
     marginBottom: 18,
   },
-
-  sectionTitle: {
-    marginBottom: 8,
-    paddingHorizontal: 4,
-    fontSize: 11,
+  sectionLabel: {
+    fontSize: 10.5,
     fontWeight: "700",
-    letterSpacing: 1,
-    color: "#a1a1aa",
-    textTransform: "uppercase",
+    letterSpacing: 1.2,
+    marginBottom: 8,
+    marginLeft: 4,
   },
-
-  conversation: {
+  groupCard: {
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: "hidden",
+  },
+  row: {
     flexDirection: "row",
     alignItems: "center",
-    marginBottom: 4,
-    borderRadius: 14,
   },
-
-  activeConversation: {
-    backgroundColor: "#eff6ff",
-  },
-
-  conversationButton: {
+  rowMain: {
     flex: 1,
     minWidth: 0,
     flexDirection: "row",
     alignItems: "center",
     gap: 11,
     paddingHorizontal: 12,
-    paddingVertical: 13,
+    paddingVertical: 11,
   },
-
-  conversationTitle: {
+  rowIconBox: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  rowTextWrap: {
     flex: 1,
+    minWidth: 0,
+  },
+  rowTitle: {
     fontSize: 14,
-    color: "#3f3f46",
   },
-
-  activeConversationTitle: {
-    fontWeight: "600",
-    color: "#2563eb",
+  rowTime: {
+    marginTop: 2,
+    fontSize: 11,
   },
-
-  deleteButton: {
-    padding: 10,
-    marginRight: 3,
+  deleteBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 12,
   },
-
+  divider: {
+    height: StyleSheet.hairlineWidth,
+    marginLeft: 57,
+  },
   empty: {
     alignItems: "center",
-    paddingVertical: 50,
+    paddingVertical: 42,
+    paddingHorizontal: 24,
   },
-
+  emptyCircle: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 12,
+  },
   emptyTitle: {
-    marginTop: 12,
-    fontSize: 16,
-    fontWeight: "600",
-    color: "#3f3f46",
+    fontSize: 15.5,
+    fontWeight: "700",
   },
-
-  emptyText: {
+  emptySub: {
     marginTop: 5,
     fontSize: 13,
-    color: "#71717a",
+    lineHeight: 19,
     textAlign: "center",
   },
 });

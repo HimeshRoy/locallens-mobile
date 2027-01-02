@@ -1,96 +1,157 @@
+import { useLocalSearchParams, useRouter } from "expo-router";
+import {
+  ArrowLeft,
+  Compass,
+  Folder,
+  Globe2,
+  Lock,
+  MapPin,
+  MoreHorizontal,
+  Pencil,
+  RefreshCw,
+  Share2,
+  Star,
+  Trash2,
+  X,
+} from "lucide-react-native";
+import { useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
   Image,
   Modal,
+  Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
-import { useLocalSearchParams, useRouter } from "expo-router";
 import {
-  Folder,
-  Globe2,
-  Lock,
-  MapPin,
-  MoreVertical,
-  Pencil,
-  Trash2,
-  X,
-} from "lucide-react-native";
-import { useState } from "react";
-import { SafeAreaView } from "react-native-safe-area-context";
+  SafeAreaView,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
 
-import Navbar from "../../components/Navbar";
-import { useCollection } from "../../hooks/useCollection";
-import { useRemovePlaceFromCollection } from "../../hooks/useRemovePlaceFromCollection";
-import { useDeleteCollection } from "../../hooks/useDeleteCollection";
+import { useAppTheme } from "@/hooks/use-theme";
+import { useCollection } from "@/hooks/useCollection";
+import { useDeleteCollection } from "@/hooks/useDeleteCollection";
+import { useRemovePlaceFromCollection } from "@/hooks/useRemovePlaceFromCollection";
+import { useAuthStore } from "@/store/auth.store";
+
+const BRAND_BLUE = "#1D4ED8";
+const STAR_YELLOW = "#F59E0B";
+const GRID_GAP = 12;
 
 export default function CollectionDetailsScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const { colors, isDark } = useAppTheme();
+  const { user } = useAuthStore();
 
-  const { id } = useLocalSearchParams<{
-    id: string;
-  }>();
-
+  const { id } = useLocalSearchParams<{ id: string }>();
   const collectionId = Array.isArray(id) ? id[0] : id;
 
-  const { data, isLoading, isError } = useCollection(collectionId);
-
+  const { data, isLoading, isError, refetch } = useCollection(collectionId);
   const removePlace = useRemovePlaceFromCollection();
   const deleteCollection = useDeleteCollection();
 
   const [menuVisible, setMenuVisible] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const accentBg = isDark ? "#FFFFFF" : BRAND_BLUE;
+  const accentFg = isDark ? "#0A0A0A" : "#FFFFFF";
 
   const collection = data?.data;
-  const places = collection?.places ?? [];
+  const places = Array.isArray(collection?.places) ? collection.places : [];
 
-  const closeMenu = () => {
-    setMenuVisible(false);
+  const isOwner = useMemo(() => {
+    if (!collection || !user?.id) return true;
+    const ownerId = collection.userId ?? collection.user?.id;
+    return ownerId ? ownerId === user.id : true;
+  }, [collection, user?.id]);
+
+  const coverImages = useMemo(() => {
+    const fromPlaces = places
+      .map((item: any) => item?.place?.coverImage)
+      .filter(Boolean) as string[];
+    if (fromPlaces.length > 0) return fromPlaces.slice(0, 3);
+    if (collection?.coverImage) return [collection.coverImage as string];
+    return [];
+  }, [places, collection?.coverImage]);
+
+  const cardWidth = Math.floor((width - 32 - GRID_GAP) / 2);
+
+  const handleBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace("/(tabs)/profile");
+    }
   };
 
-  const handlePlacePress = (slug: string) => {
+  const handleRefresh = async () => {
+    if (refreshing) return;
+    try {
+      setRefreshing(true);
+      await refetch?.();
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const handlePlacePress = (slug?: string) => {
+    if (!slug) return;
     router.push(`/places/${slug}` as any);
+  };
+
+  const handleShare = async () => {
+    setMenuVisible(false);
+    if (!collection) return;
+    const url = `https://locallensai.in/collections/${collectionId}`;
+
+    try {
+      await Share.share({
+        title: `${collection.name} on LocalLens`,
+        message: `Check out "${collection.name}" on LocalLens.\n${url}`,
+        url,
+      });
+    } catch (error: any) {
+      if (error?.message !== "User did not share") {
+        console.log("Share Error:", error);
+      }
+    }
   };
 
   const handleRemovePlace = (placeId: string, placeName: string) => {
     Alert.alert("Remove Place", `Remove "${placeName}" from this collection?`, [
-      {
-        text: "Cancel",
-        style: "cancel",
-      },
+      { text: "Cancel", style: "cancel" },
       {
         text: "Remove",
         style: "destructive",
         onPress: () => {
-          removePlace.mutate({
-            collectionId,
-            placeId,
-          });
+          removePlace.mutate({ collectionId, placeId });
         },
       },
     ]);
   };
 
   const handleEditCollection = () => {
-    closeMenu();
-
+    setMenuVisible(false);
     router.push(`/collections/${collectionId}/edit` as any);
   };
 
   const handleDeleteCollection = () => {
-    closeMenu();
+    setMenuVisible(false);
 
     Alert.alert(
       "Delete Collection",
-      `Delete "${collection?.name}"? This will remove the collection and all places saved inside it.`,
+      `Delete "${collection?.name}"? All saved links inside this collection will be removed.`,
       [
-        {
-          text: "Cancel",
-          style: "cancel",
-        },
+        { text: "Cancel", style: "cancel" },
         {
           text: "Delete",
           style: "destructive",
@@ -103,8 +164,7 @@ export default function CollectionDetailsScreen() {
                 const message =
                   error?.response?.data?.message ||
                   "Unable to delete collection. Please try again.";
-
-                Alert.alert("Delete failed", message);
+                Alert.alert("Delete Failed", message);
               },
             });
           },
@@ -115,213 +175,720 @@ export default function CollectionDetailsScreen() {
 
   if (isLoading) {
     return (
-      <SafeAreaView style={styles.screen}>
-        <Navbar />
+      <SafeAreaView
+        style={[styles.screen, { backgroundColor: colors.background }]}
+        edges={["top", "bottom"]}
+      >
+        <View style={[styles.topBar, { borderBottomColor: colors.border }]}>
+          <Pressable
+            onPress={handleBack}
+            hitSlop={10}
+            style={[
+              styles.iconBtn,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
+          >
+            <ArrowLeft size={19} strokeWidth={2.2} color={colors.text} />
+          </Pressable>
+          <Text style={[styles.topTitle, { color: colors.text }]}>
+            Collection
+          </Text>
+          <View style={styles.topSpacer} />
+        </View>
 
-        <SafeAreaView style={styles.safeContent} edges={["bottom"]}>
-          <View style={styles.center}>
-            <ActivityIndicator size="large" color="#2563eb" />
-
-            <Text style={styles.loadingText}>Loading collection...</Text>
-          </View>
-        </SafeAreaView>
+        <View style={styles.center}>
+          <ActivityIndicator size="large" color={accentBg} />
+          <Text style={[styles.loadingText, { color: colors.textMuted }]}>
+            Loading collection...
+          </Text>
+        </View>
       </SafeAreaView>
     );
   }
 
   if (isError || !collection) {
     return (
-      <SafeAreaView style={styles.screen}>
-        <Navbar />
+      <SafeAreaView
+        style={[styles.screen, { backgroundColor: colors.background }]}
+        edges={["top", "bottom"]}
+      >
+        <View style={[styles.topBar, { borderBottomColor: colors.border }]}>
+          <Pressable
+            onPress={handleBack}
+            hitSlop={10}
+            style={[
+              styles.iconBtn,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
+          >
+            <ArrowLeft size={19} strokeWidth={2.2} color={colors.text} />
+          </Pressable>
+          <Text style={[styles.topTitle, { color: colors.text }]}>
+            Collection
+          </Text>
+          <View style={styles.topSpacer} />
+        </View>
 
-        <SafeAreaView style={styles.safeContent} edges={["bottom"]}>
-          <View style={styles.errorContainer}>
-            <View style={styles.errorIcon}>
-              <Folder size={30} strokeWidth={1.6} color="#71717a" />
-            </View>
+        <View style={styles.center}>
+          <View
+            style={[
+              styles.stateIconCircle,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
+          >
+            <Folder size={26} strokeWidth={1.7} color={colors.iconMuted} />
+          </View>
+          <Text style={[styles.stateTitle, { color: colors.text }]}>
+            Collection not found
+          </Text>
+          <Text style={[styles.stateSubtitle, { color: colors.textSecondary }]}>
+            This collection may have been deleted or is private.
+          </Text>
 
-            <Text style={styles.errorTitle}>Collection not found</Text>
+          <View style={styles.stateActions}>
+            <Pressable
+              onPress={() => refetch?.()}
+              style={({ pressed }) => [
+                styles.primaryPill,
+                { backgroundColor: accentBg, opacity: pressed ? 0.85 : 1 },
+              ]}
+            >
+              <RefreshCw size={15} strokeWidth={2.2} color={accentFg} />
+              <Text style={[styles.primaryPillText, { color: accentFg }]}>
+                Try Again
+              </Text>
+            </Pressable>
 
-            <Text style={styles.errorText}>
-              This collection may have been deleted or is no longer available.
-            </Text>
-
-            <Pressable style={styles.backButton} onPress={() => router.back()}>
-              <Text style={styles.backButtonText}>Go Back</Text>
+            <Pressable
+              onPress={handleBack}
+              style={({ pressed }) => [
+                styles.secondaryPill,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                  opacity: pressed ? 0.75 : 1,
+                },
+              ]}
+            >
+              <Text style={[styles.secondaryPillText, { color: colors.text }]}>
+                Go Back
+              </Text>
             </Pressable>
           </View>
-        </SafeAreaView>
+        </View>
       </SafeAreaView>
     );
   }
 
   return (
-    <SafeAreaView style={styles.screen}>
-      <Navbar />
-
-      <SafeAreaView style={styles.safeContent} edges={["bottom"]}>
-        <ScrollView
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.content}
+    <SafeAreaView
+      style={[styles.screen, { backgroundColor: colors.background }]}
+      edges={["top", "bottom"]}
+    >
+      {/* Top Bar */}
+      <View
+        style={[
+          styles.topBar,
+          {
+            backgroundColor: colors.background,
+            borderBottomColor: colors.border,
+          },
+        ]}
+      >
+        <Pressable
+          onPress={handleBack}
+          hitSlop={10}
+          accessibilityLabel="Go back"
+          style={({ pressed }) => [
+            styles.iconBtn,
+            {
+              backgroundColor: pressed ? colors.surfacePressed : colors.surface,
+              borderColor: colors.border,
+            },
+          ]}
         >
-          <View style={styles.topBar}>
-            <Text style={styles.topBarTitle}>Collection</Text>
+          <ArrowLeft size={19} strokeWidth={2.2} color={colors.text} />
+        </Pressable>
 
+        <Text
+          numberOfLines={1}
+          style={[styles.topTitle, { color: colors.text }]}
+        >
+          Collection
+        </Text>
+
+        <View style={styles.topRight}>
+          {!collection.isPrivate ? (
             <Pressable
-              style={styles.menuButton}
-              onPress={() => setMenuVisible(true)}
+              onPress={handleShare}
+              hitSlop={10}
+              accessibilityLabel="Share collection"
+              style={({ pressed }) => [
+                styles.iconBtn,
+                {
+                  backgroundColor: pressed
+                    ? colors.surfacePressed
+                    : colors.surface,
+                  borderColor: colors.border,
+                },
+              ]}
             >
-              <MoreVertical size={22} strokeWidth={2} color="#18181b" />
+              <Share2 size={17} strokeWidth={2} color={colors.icon} />
             </Pressable>
-          </View>
+          ) : null}
 
-          <View style={styles.collectionHeader}>
-            <View style={styles.folderIcon}>
-              <Folder size={31} strokeWidth={1.8} color="#2563eb" />
+          {isOwner ? (
+            <Pressable
+              onPress={() => setMenuVisible(true)}
+              hitSlop={10}
+              accessibilityLabel="Collection options"
+              style={({ pressed }) => [
+                styles.iconBtn,
+                {
+                  backgroundColor: pressed
+                    ? colors.surfacePressed
+                    : colors.surface,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              <MoreHorizontal size={19} strokeWidth={2.2} color={colors.icon} />
+            </Pressable>
+          ) : (
+            <View style={styles.topSpacer} />
+          )}
+        </View>
+      </View>
+
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.content}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={handleRefresh}
+            tintColor={colors.text}
+            colors={[accentBg]}
+            progressBackgroundColor={colors.surfaceElevated}
+          />
+        }
+      >
+        {/* Collection Hero Card */}
+        <View
+          style={[
+            styles.heroCard,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.border,
+            },
+          ]}
+        >
+          {/* Dynamic Cover Mosaic */}
+          {coverImages.length > 0 ? (
+            <View
+              style={[
+                styles.collageWrap,
+                {
+                  backgroundColor: colors.background,
+                  borderBottomColor: colors.border,
+                },
+              ]}
+            >
+              {coverImages.length === 1 ? (
+                <Image
+                  source={{ uri: coverImages[0] }}
+                  style={styles.collageFull}
+                />
+              ) : coverImages.length === 2 ? (
+                <View style={styles.collageRow}>
+                  <Image
+                    source={{ uri: coverImages[0] }}
+                    style={styles.collageHalf}
+                  />
+                  <Image
+                    source={{ uri: coverImages[1] }}
+                    style={styles.collageHalf}
+                  />
+                </View>
+              ) : (
+                <View style={styles.collageRow}>
+                  <Image
+                    source={{ uri: coverImages[0] }}
+                    style={styles.collagePrimary}
+                  />
+                  <View style={styles.collageStack}>
+                    <Image
+                      source={{ uri: coverImages[1] }}
+                      style={styles.collageQuarter}
+                    />
+                    <Image
+                      source={{ uri: coverImages[2] }}
+                      style={styles.collageQuarter}
+                    />
+                  </View>
+                </View>
+              )}
             </View>
+          ) : null}
 
-            <View style={styles.collectionDetails}>
-              <Text style={styles.collectionName} numberOfLines={1}>
-                {collection.name}
-              </Text>
-
-              {collection.description ? (
-                <Text style={styles.description} numberOfLines={2}>
-                  {collection.description}
-                </Text>
+          <View style={styles.heroBody}>
+            <View style={styles.heroTitleRow}>
+              {coverImages.length === 0 ? (
+                <View
+                  style={[
+                    styles.emblemBox,
+                    {
+                      backgroundColor: colors.background,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
+                  <Folder size={22} strokeWidth={1.9} color={accentBg} />
+                </View>
               ) : null}
 
-              <View style={styles.collectionMeta}>
-                <View style={styles.metaItem}>
-                  {collection.isPrivate ? (
-                    <Lock size={15} strokeWidth={1.8} color="#71717a" />
-                  ) : (
-                    <Globe2 size={15} strokeWidth={1.8} color="#71717a" />
-                  )}
+              <View style={styles.flex}>
+                <Text style={[styles.collectionName, { color: colors.text }]}>
+                  {collection.emoji ? `${collection.emoji} ` : ""}
+                  {collection.name}
+                </Text>
 
-                  <Text style={styles.metaText}>
-                    {collection.isPrivate ? "Private" : "Public"}
+                {collection.description ? (
+                  <Text
+                    style={[
+                      styles.description,
+                      { color: colors.textSecondary },
+                    ]}
+                  >
+                    {collection.description}
                   </Text>
-                </View>
-
-                <View style={styles.metaDot} />
-
-                <View style={styles.metaItem}>
-                  <MapPin size={15} strokeWidth={1.8} color="#71717a" />
-
-                  <Text style={styles.metaText}>
-                    {places.length} {places.length === 1 ? "place" : "places"}
-                  </Text>
-                </View>
+                ) : null}
               </View>
             </View>
-          </View>
 
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Places</Text>
-
-            <Text style={styles.sectionCount}>{places.length}</Text>
-          </View>
-
-          {places.length === 0 ? (
-            <View style={styles.emptyState}>
-              <View style={styles.emptyIcon}>
-                <Folder size={27} strokeWidth={1.6} color="#71717a" />
+            {/* Metadata Pills */}
+            <View style={styles.metaPills}>
+              <View
+                style={[
+                  styles.metaChip,
+                  {
+                    backgroundColor: colors.background,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                {collection.isPrivate ? (
+                  <Lock size={12} strokeWidth={2.1} color={colors.textMuted} />
+                ) : (
+                  <Globe2
+                    size={12}
+                    strokeWidth={2.1}
+                    color={colors.textMuted}
+                  />
+                )}
+                <Text
+                  style={[styles.metaChipText, { color: colors.textSecondary }]}
+                >
+                  {collection.isPrivate ? "Private" : "Public"}
+                </Text>
               </View>
 
-              <Text style={styles.emptyTitle}>No places yet</Text>
+              <View
+                style={[
+                  styles.metaChip,
+                  {
+                    backgroundColor: colors.background,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                <MapPin size={12} strokeWidth={2.1} color={colors.textMuted} />
+                <Text
+                  style={[styles.metaChipText, { color: colors.textSecondary }]}
+                >
+                  {places.length} {places.length === 1 ? "place" : "places"}
+                </Text>
+              </View>
 
-              <Text style={styles.emptyText}>
-                Places you save to this collection will appear here.
+              {isOwner ? (
+                <Pressable
+                  onPress={handleEditCollection}
+                  style={({ pressed }) => [
+                    styles.metaChip,
+                    {
+                      backgroundColor: pressed
+                        ? colors.surfacePressed
+                        : colors.background,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
+                  <Pencil size={11} strokeWidth={2.2} color={accentBg} />
+                  <Text style={[styles.metaChipText, { color: accentBg }]}>
+                    Edit
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+          </View>
+        </View>
+
+        {/* Places Section */}
+        <View style={styles.sectionHeader}>
+          <Text style={[styles.sectionLabel, { color: colors.textMuted }]}>
+            SAVED PLACES
+          </Text>
+          <Text style={[styles.sectionCount, { color: colors.textMuted }]}>
+            {places.length}
+          </Text>
+        </View>
+
+        {places.length === 0 ? (
+          <View
+            style={[
+              styles.emptyCard,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            <View
+              style={[
+                styles.stateIconCircle,
+                {
+                  backgroundColor: colors.background,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              <Compass size={24} strokeWidth={1.7} color={colors.iconMuted} />
+            </View>
+            <Text style={[styles.stateTitle, { color: colors.text }]}>
+              No places yet
+            </Text>
+            <Text
+              style={[styles.stateSubtitle, { color: colors.textSecondary }]}
+            >
+              Bookmark spots from the feed or search to build this collection.
+            </Text>
+
+            <Pressable
+              onPress={() => router.replace("/(tabs)/search" as any)}
+              style={({ pressed }) => [
+                styles.primaryPill,
+                {
+                  marginTop: 18,
+                  backgroundColor: accentBg,
+                  opacity: pressed ? 0.85 : 1,
+                },
+              ]}
+            >
+              <Text style={[styles.primaryPillText, { color: accentFg }]}>
+                Explore Places
               </Text>
-            </View>
-          ) : (
-            <View style={styles.placeGrid}>
-              {places.map((item: any) => {
-                const place = item.place;
+            </Pressable>
+          </View>
+        ) : (
+          <View style={styles.grid}>
+            {places.map((item: any) => {
+              const place = item?.place;
+              if (!place) return null;
 
-                return (
-                  <View key={item.id} style={styles.placeCard}>
-                    <Pressable onPress={() => handlePlacePress(place.slug)}>
-                      <View style={styles.placeImageContainer}>
-                        {place.coverImage ? (
-                          <Image
-                            source={{
-                              uri: place.coverImage,
-                            }}
-                            style={styles.placeImage}
-                          />
-                        ) : (
-                          <View style={styles.imagePlaceholder}>
-                            <MapPin
-                              size={25}
-                              strokeWidth={1.6}
-                              color="#a1a1aa"
-                            />
-                          </View>
-                        )}
+              const rating = Number(place.averageRating ?? 0);
+              const isRemoving =
+                removePlace.isPending &&
+                removePlace.variables?.placeId === place.id;
+              const loc = [place.city, place.state].filter(Boolean).join(", ");
+
+              return (
+                <Pressable
+                  key={item.id ?? place.id}
+                  onPress={() => handlePlacePress(place.slug)}
+                  style={({ pressed }) => [
+                    styles.placeCard,
+                    {
+                      width: cardWidth,
+                      backgroundColor: colors.surface,
+                      borderColor: colors.border,
+                      opacity: pressed ? 0.88 : 1,
+                    },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.imageBox,
+                      { backgroundColor: colors.background },
+                    ]}
+                  >
+                    {place.coverImage ? (
+                      <Image
+                        source={{ uri: place.coverImage }}
+                        style={styles.placeImage}
+                      />
+                    ) : (
+                      <View style={styles.imageFallback}>
+                        <MapPin
+                          size={24}
+                          strokeWidth={1.6}
+                          color={colors.iconMuted}
+                        />
                       </View>
+                    )}
 
-                      <View style={styles.placeInfo}>
-                        <Text style={styles.placeName} numberOfLines={1}>
-                          {place.name}
+                    {rating > 0 ? (
+                      <View style={styles.ratingBadge}>
+                        <Star
+                          size={10}
+                          strokeWidth={2}
+                          color={STAR_YELLOW}
+                          fill={STAR_YELLOW}
+                        />
+                        <Text
+                          allowFontScaling={false}
+                          style={styles.ratingBadgeText}
+                        >
+                          {rating.toFixed(1)}
                         </Text>
-
-                        {place.city ? (
-                          <Text style={styles.placeLocation} numberOfLines={1}>
-                            {place.city}
-                          </Text>
-                        ) : null}
                       </View>
-                    </Pressable>
+                    ) : null}
 
-                    <Pressable
-                      style={styles.removeButton}
-                      onPress={() => handleRemovePlace(place.id, place.name)}
-                      disabled={removePlace.isPending}
-                    >
-                      {removePlace.isPending &&
-                      removePlace.variables?.placeId === place.id ? (
-                        <ActivityIndicator size="small" color="#dc2626" />
-                      ) : (
-                        <X size={17} strokeWidth={2} color="#52525b" />
-                      )}
-                    </Pressable>
+                    {isOwner ? (
+                      <Pressable
+                        onPress={(event) => {
+                          event.stopPropagation();
+                          handleRemovePlace(place.id, place.name);
+                        }}
+                        disabled={isRemoving}
+                        hitSlop={6}
+                        accessibilityLabel={`Remove ${place.name}`}
+                        style={styles.removeBtn}
+                      >
+                        {isRemoving ? (
+                          <ActivityIndicator size="small" color="#FFFFFF" />
+                        ) : (
+                          <X size={14} strokeWidth={2.4} color="#FFFFFF" />
+                        )}
+                      </Pressable>
+                    ) : null}
                   </View>
-                );
-              })}
-            </View>
-          )}
-        </ScrollView>
-      </SafeAreaView>
 
+                  <View style={styles.cardBody}>
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.placeName, { color: colors.text }]}
+                    >
+                      {place.name}
+                    </Text>
+
+                    {loc ? (
+                      <View style={styles.locRow}>
+                        <MapPin
+                          size={11}
+                          strokeWidth={2}
+                          color={colors.textMuted}
+                        />
+                        <Text
+                          numberOfLines={1}
+                          style={[styles.placeLoc, { color: colors.textMuted }]}
+                        >
+                          {loc}
+                        </Text>
+                      </View>
+                    ) : null}
+
+                    {place.category?.name ? (
+                      <View
+                        style={[
+                          styles.catPill,
+                          {
+                            backgroundColor: colors.background,
+                            borderColor: colors.border,
+                          },
+                        ]}
+                      >
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.catPillText,
+                            { color: colors.textSecondary },
+                          ]}
+                        >
+                          {place.category.name}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
+      </ScrollView>
+
+      {/* Bottom Action Sheet */}
       <Modal
         visible={menuVisible}
         transparent
-        animationType="fade"
-        onRequestClose={closeMenu}
+        animationType="slide"
+        onRequestClose={() => setMenuVisible(false)}
       >
-        <View style={styles.modalContainer}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={closeMenu} />
+        <View style={styles.sheetRoot}>
+          <Pressable
+            style={styles.sheetBackdrop}
+            onPress={() => setMenuVisible(false)}
+          />
 
-          <View style={styles.menu}>
-            <Pressable style={styles.menuItem} onPress={handleEditCollection}>
-              <View style={styles.menuIcon}>
-                <Pencil size={19} strokeWidth={1.9} color="#18181b" />
-              </View>
+          <View
+            style={[
+              styles.sheet,
+              {
+                backgroundColor: colors.background,
+                borderColor: colors.border,
+                paddingBottom: Math.max(insets.bottom, 20),
+              },
+            ]}
+          >
+            <View
+              style={[
+                styles.sheetHandle,
+                { backgroundColor: colors.borderStrong },
+              ]}
+            />
 
-              <Text style={styles.menuText}>Edit Collection</Text>
-            </Pressable>
+            <Text
+              numberOfLines={1}
+              style={[styles.sheetTitle, { color: colors.text }]}
+            >
+              {collection.name}
+            </Text>
 
-            <View style={styles.menuDivider} />
+            <View
+              style={[
+                styles.sheetGroup,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              <Pressable
+                onPress={handleEditCollection}
+                style={({ pressed }) => [
+                  styles.sheetRow,
+                  pressed && { backgroundColor: colors.surfacePressed },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.sheetIcon,
+                    {
+                      backgroundColor: colors.background,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
+                  <Pencil size={17} strokeWidth={2} color={colors.icon} />
+                </View>
+                <View style={styles.flex}>
+                  <Text style={[styles.sheetRowTitle, { color: colors.text }]}>
+                    Edit Collection
+                  </Text>
+                  <Text
+                    style={[styles.sheetRowSub, { color: colors.textMuted }]}
+                  >
+                    Update name, description, or privacy
+                  </Text>
+                </View>
+              </Pressable>
 
-            <Pressable style={styles.menuItem} onPress={handleDeleteCollection}>
-              <View style={styles.menuIcon}>
-                <Trash2 size={19} strokeWidth={1.9} color="#dc2626" />
-              </View>
+              {!collection.isPrivate ? (
+                <>
+                  <View
+                    style={[
+                      styles.sheetDivider,
+                      { backgroundColor: colors.border },
+                    ]}
+                  />
+                  <Pressable
+                    onPress={handleShare}
+                    style={({ pressed }) => [
+                      styles.sheetRow,
+                      pressed && { backgroundColor: colors.surfacePressed },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.sheetIcon,
+                        {
+                          backgroundColor: colors.background,
+                          borderColor: colors.border,
+                        },
+                      ]}
+                    >
+                      <Share2 size={17} strokeWidth={2} color={colors.icon} />
+                    </View>
+                    <View style={styles.flex}>
+                      <Text
+                        style={[styles.sheetRowTitle, { color: colors.text }]}
+                      >
+                        Share Collection
+                      </Text>
+                      <Text
+                        style={[
+                          styles.sheetRowSub,
+                          { color: colors.textMuted },
+                        ]}
+                      >
+                        Send a link to this curated list
+                      </Text>
+                    </View>
+                  </Pressable>
+                </>
+              ) : null}
 
-              <Text style={styles.deleteMenuText}>Delete Collection</Text>
-            </Pressable>
+              <View
+                style={[
+                  styles.sheetDivider,
+                  { backgroundColor: colors.border },
+                ]}
+              />
+
+              <Pressable
+                onPress={handleDeleteCollection}
+                disabled={deleteCollection.isPending}
+                style={({ pressed }) => [
+                  styles.sheetRow,
+                  pressed && { backgroundColor: colors.dangerSubtle },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.sheetIcon,
+                    {
+                      backgroundColor: colors.dangerSubtle,
+                      borderColor: "transparent",
+                    },
+                  ]}
+                >
+                  <Trash2 size={17} strokeWidth={2} color={colors.danger} />
+                </View>
+                <View style={styles.flex}>
+                  <Text
+                    style={[styles.sheetRowTitle, { color: colors.danger }]}
+                  >
+                    {deleteCollection.isPending
+                      ? "Deleting..."
+                      : "Delete Collection"}
+                  </Text>
+                  <Text
+                    style={[styles.sheetRowSub, { color: colors.textMuted }]}
+                  >
+                    Permanently remove this collection
+                  </Text>
+                </View>
+              </Pressable>
+            </View>
           </View>
         </View>
       </Modal>
@@ -332,323 +899,362 @@ export default function CollectionDetailsScreen() {
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: "#ffffff",
   },
-
-  safeContent: {
+  flex: {
     flex: 1,
   },
-
+  topBar: {
+    height: 54,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 16,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  iconBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  topTitle: {
+    flex: 1,
+    textAlign: "center",
+    marginHorizontal: 10,
+    fontSize: 16,
+    fontWeight: "700",
+    letterSpacing: -0.2,
+  },
+  topRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  topSpacer: {
+    width: 36,
+  },
   content: {
     paddingHorizontal: 16,
+    paddingTop: 16,
     paddingBottom: 40,
   },
-
-  topBar: {
-    height: 58,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    position: "relative",
-  },
-
-  topBarTitle: {
-    fontSize: 18,
-    fontWeight: "700",
-    color: "#18181b",
-  },
-
-  menuButton: {
-    position: "absolute",
-    right: 0,
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#f4f4f5",
-  },
-
-  collectionHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingTop: 18,
-    paddingBottom: 30,
-  },
-
-  folderIcon: {
-    width: 74,
-    height: 74,
+  heroCard: {
     borderRadius: 22,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: "hidden",
+  },
+  collageWrap: {
+    width: "100%",
+    height: 176,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  collageFull: {
+    width: "100%",
+    height: "100%",
+    resizeMode: "cover",
+  },
+  collageRow: {
+    flex: 1,
+    flexDirection: "row",
+    gap: 2,
+  },
+  collageHalf: {
+    flex: 1,
+    height: "100%",
+    resizeMode: "cover",
+  },
+  collagePrimary: {
+    flex: 1.45,
+    height: "100%",
+    resizeMode: "cover",
+  },
+  collageStack: {
+    flex: 1,
+    gap: 2,
+  },
+  collageQuarter: {
+    flex: 1,
+    width: "100%",
+    resizeMode: "cover",
+  },
+  heroBody: {
+    padding: 16,
+    gap: 14,
+  },
+  heroTitleRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 12,
+  },
+  emblemBox: {
+    width: 48,
+    height: 48,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#eff6ff",
-    flexShrink: 0,
   },
-
-  collectionDetails: {
-    flex: 1,
-    marginLeft: 17,
-    minWidth: 0,
-  },
-
   collectionName: {
-    fontSize: 24,
-    fontWeight: "700",
-    color: "#18181b",
+    fontSize: 22,
+    fontWeight: "800",
+    letterSpacing: -0.5,
   },
-
   description: {
-    marginTop: 6,
-    fontSize: 13,
-    lineHeight: 18,
-    color: "#71717a",
+    marginTop: 5,
+    fontSize: 13.5,
+    lineHeight: 20,
   },
-
-  collectionMeta: {
+  metaPills: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
-    marginTop: 11,
+    gap: 8,
   },
-
-  metaItem: {
+  metaChip: {
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
   },
-
-  metaText: {
+  metaChipText: {
     fontSize: 12,
     fontWeight: "600",
-    color: "#71717a",
   },
-
-  metaDot: {
-    width: 3,
-    height: 3,
-    borderRadius: 2,
-    marginHorizontal: 9,
-    backgroundColor: "#a1a1aa",
-  },
-
   sectionHeader: {
+    marginTop: 24,
+    marginBottom: 12,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 14,
+    paddingHorizontal: 2,
   },
-
-  sectionTitle: {
-    fontSize: 20,
+  sectionLabel: {
+    fontSize: 11,
     fontWeight: "700",
-    color: "#18181b",
+    letterSpacing: 1.3,
   },
-
   sectionCount: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#71717a",
+    fontSize: 12,
+    fontWeight: "700",
   },
-
-  placeGrid: {
+  grid: {
     flexDirection: "row",
     flexWrap: "wrap",
-    justifyContent: "space-between",
-    rowGap: 18,
+    gap: GRID_GAP,
   },
-
   placeCard: {
-    width: "48.2%",
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: "hidden",
+  },
+  imageBox: {
+    width: "100%",
+    aspectRatio: 1.05,
     position: "relative",
   },
-
-  placeImageContainer: {
-    width: "100%",
-    aspectRatio: 1,
-    overflow: "hidden",
-    borderRadius: 14,
-    backgroundColor: "#f4f4f5",
-  },
-
   placeImage: {
     width: "100%",
     height: "100%",
+    resizeMode: "cover",
   },
-
-  imagePlaceholder: {
+  imageFallback: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
   },
-
-  placeInfo: {
-    paddingTop: 8,
-    paddingHorizontal: 2,
+  ratingBadge: {
+    position: "absolute",
+    left: 8,
+    bottom: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    paddingHorizontal: 7,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: "rgba(10, 10, 10, 0.72)",
   },
-
-  placeName: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#18181b",
-  },
-
-  placeLocation: {
-    marginTop: 3,
+  ratingBadgeText: {
     fontSize: 11,
-    color: "#71717a",
+    fontWeight: "700",
+    color: "#FFFFFF",
+    ...(Platform.OS === "android" ? { includeFontPadding: false } : {}),
   },
-
-  removeButton: {
+  removeBtn: {
     position: "absolute",
     top: 8,
     right: 8,
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: "rgba(10, 10, 10, 0.62)",
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(255,255,255,0.95)",
   },
-
-  modalContainer: {
-    flex: 1,
-    alignItems: "flex-end",
+  cardBody: {
+    padding: 11,
+    gap: 5,
   },
-
-  menu: {
-    width: 210,
-    marginTop: 150,
-    marginRight: 16,
-    borderRadius: 16,
-    paddingVertical: 5,
-    backgroundColor: "#ffffff",
-    shadowColor: "#000000",
-    shadowOffset: {
-      width: 0,
-      height: 6,
-    },
-    shadowOpacity: 0.16,
-    shadowRadius: 16,
-    elevation: 10,
+  placeName: {
+    fontSize: 14,
+    fontWeight: "700",
+    letterSpacing: -0.2,
   },
-
-  menuItem: {
-    minHeight: 54,
+  locRow: {
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 15,
+    gap: 3,
   },
-
-  menuIcon: {
-    width: 30,
-    alignItems: "center",
-    justifyContent: "center",
+  placeLoc: {
+    flex: 1,
+    fontSize: 11.5,
   },
-
-  menuText: {
-    marginLeft: 8,
-    fontSize: 14,
+  catPill: {
+    alignSelf: "flex-start",
+    marginTop: 2,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  catPillText: {
+    fontSize: 10.5,
     fontWeight: "600",
-    color: "#18181b",
   },
-
-  deleteMenuText: {
-    marginLeft: 8,
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#dc2626",
-  },
-
-  menuDivider: {
-    height: 1,
-    marginHorizontal: 12,
-    backgroundColor: "#f4f4f5",
-  },
-
-  emptyState: {
+  emptyCard: {
     alignItems: "center",
-    paddingVertical: 55,
-    paddingHorizontal: 30,
+    paddingHorizontal: 28,
+    paddingVertical: 40,
+    borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
   },
-
-  emptyIcon: {
-    width: 58,
-    height: 58,
-    borderRadius: 29,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#f4f4f5",
-  },
-
-  emptyTitle: {
-    marginTop: 13,
-    fontSize: 16,
-    fontWeight: "700",
-    color: "#18181b",
-  },
-
-  emptyText: {
-    marginTop: 5,
-    fontSize: 12,
-    lineHeight: 18,
-    textAlign: "center",
-    color: "#71717a",
-  },
-
   center: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
+    paddingHorizontal: 32,
   },
-
   loadingText: {
-    marginTop: 10,
+    marginTop: 12,
     fontSize: 13,
-    color: "#71717a",
+    fontWeight: "500",
   },
-
-  errorContainer: {
-    flex: 1,
+  stateIconCircle: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 30,
+    marginBottom: 14,
   },
-
-  errorIcon: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#f4f4f5",
-  },
-
-  errorTitle: {
-    marginTop: 14,
-    fontSize: 18,
+  stateTitle: {
+    fontSize: 17.5,
     fontWeight: "700",
-    color: "#18181b",
-  },
-
-  errorText: {
-    marginTop: 7,
-    fontSize: 13,
-    lineHeight: 19,
+    letterSpacing: -0.3,
     textAlign: "center",
-    color: "#71717a",
   },
-
-  backButton: {
+  stateSubtitle: {
+    marginTop: 6,
+    fontSize: 13.5,
+    lineHeight: 20,
+    textAlign: "center",
+  },
+  stateActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
     marginTop: 20,
-    paddingHorizontal: 20,
-    paddingVertical: 11,
-    borderRadius: 10,
-    backgroundColor: "#2563eb",
   },
-
-  backButtonText: {
-    fontSize: 13,
+  primaryPill: {
+    height: 44,
+    paddingHorizontal: 18,
+    borderRadius: 999,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+  },
+  primaryPillText: {
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  secondaryPill: {
+    height: 44,
+    paddingHorizontal: 18,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  secondaryPillText: {
+    fontSize: 14,
     fontWeight: "600",
-    color: "#ffffff",
+  },
+  sheetRoot: {
+    flex: 1,
+    justifyContent: "flex-end",
+  },
+  sheetBackdrop: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: "rgba(0, 0, 0, 0.5)",
+  },
+  sheet: {
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    borderTopLeftRadius: 26,
+    borderTopRightRadius: 26,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  sheetHandle: {
+    alignSelf: "center",
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    marginBottom: 14,
+  },
+  sheetTitle: {
+    fontSize: 16,
+    fontWeight: "800",
+    letterSpacing: -0.2,
+    marginBottom: 14,
+    paddingHorizontal: 4,
+  },
+  sheetGroup: {
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: "hidden",
+  },
+  sheetRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+    gap: 12,
+  },
+  sheetIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 11,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  sheetRowTitle: {
+    fontSize: 14.5,
+    fontWeight: "700",
+  },
+  sheetRowSub: {
+    marginTop: 2,
+    fontSize: 12,
+  },
+  sheetDivider: {
+    height: StyleSheet.hairlineWidth,
+    marginLeft: 64,
   },
 });

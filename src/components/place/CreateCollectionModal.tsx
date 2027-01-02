@@ -1,4 +1,5 @@
-import { Check, X } from "lucide-react-native";
+import { AlertCircle, Lock, X } from "lucide-react-native";
+import { useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -10,8 +11,12 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { useState } from "react";
-import { useCreateCollection } from "../../hooks/useCreateCollection";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { useAppTheme } from "@/hooks/use-theme";
+import { useCreateCollection } from "@/hooks/useCreateCollection";
+
+const BRAND_BLUE = "#1D4ED8";
 
 interface CreateCollectionModalProps {
   visible: boolean;
@@ -24,22 +29,31 @@ export default function CreateCollectionModal({
   onClose,
   onCreated,
 }: CreateCollectionModalProps) {
+  const { colors, isDark } = useAppTheme();
+  const insets = useSafeAreaInsets();
+  const createCollection = useCreateCollection();
+
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [isPrivate, setIsPrivate] = useState(false);
+  const [focusedField, setFocusedField] = useState<"name" | "desc" | null>(
+    null,
+  );
   const [error, setError] = useState("");
 
-  const createCollection = useCreateCollection();
+  const accentBg = isDark ? "#FFFFFF" : BRAND_BLUE;
+  const accentFg = isDark ? "#0A0A0A" : "#FFFFFF";
 
-  const handleClose = () => {
-    if (createCollection.isPending) {
-      return;
-    }
-
+  const resetForm = () => {
     setName("");
     setDescription("");
     setIsPrivate(false);
     setError("");
+  };
+
+  const handleClose = () => {
+    if (createCollection.isPending) return;
+    resetForm();
     onClose();
   };
 
@@ -66,20 +80,20 @@ export default function CreateCollectionModal({
       },
       {
         onSuccess: () => {
-          setName("");
-          setDescription("");
-          setIsPrivate(false);
-          setError("");
+          resetForm();
           onCreated();
         },
-        onError: (error: any) => {
-          const message = error?.response?.data?.message;
-
-          setError(message || "Couldn't create the collection.");
+        onError: (err: any) => {
+          setError(
+            err?.response?.data?.message ||
+              "Couldn't create the collection. Please try again.",
+          );
         },
       },
     );
   };
+
+  const canSubmit = name.trim().length > 0 && !createCollection.isPending;
 
   return (
     <Modal
@@ -94,99 +108,206 @@ export default function CreateCollectionModal({
       >
         <Pressable style={styles.backdrop} onPress={handleClose} />
 
-        <View style={styles.sheet}>
-          <View style={styles.handle} />
+        <View
+          style={[
+            styles.sheet,
+            {
+              backgroundColor: colors.background,
+              borderColor: colors.border,
+              paddingBottom: Math.max(insets.bottom, 22),
+            },
+          ]}
+        >
+          <View
+            style={[styles.handle, { backgroundColor: colors.borderStrong }]}
+          />
 
           <View style={styles.header}>
-            <View>
-              <Text style={styles.title}>Create Collection</Text>
-
-              <Text style={styles.subtitle}>
-                Organize places you want to remember
+            <View style={styles.headerText}>
+              <Text style={[styles.title, { color: colors.text }]}>
+                New Collection
+              </Text>
+              <Text style={[styles.subtitle, { color: colors.textMuted }]}>
+                Organize places you want to revisit
               </Text>
             </View>
 
             <Pressable
-              style={styles.closeButton}
               onPress={handleClose}
               disabled={createCollection.isPending}
+              hitSlop={10}
+              accessibilityLabel="Close"
+              style={({ pressed }) => [
+                styles.closeBtn,
+                {
+                  backgroundColor: pressed
+                    ? colors.surfacePressed
+                    : colors.surface,
+                  borderColor: colors.border,
+                },
+              ]}
             >
-              <X size={20} strokeWidth={2} color="#18181b" />
+              <X size={18} strokeWidth={2.2} color={colors.text} />
             </Pressable>
           </View>
 
           <View style={styles.form}>
             <View style={styles.field}>
-              <Text style={styles.label}>Collection Name</Text>
+              <View style={styles.labelRow}>
+                <Text style={[styles.label, { color: colors.text }]}>
+                  Collection name
+                </Text>
+                <Text style={[styles.counter, { color: colors.textMuted }]}>
+                  {name.length}/50
+                </Text>
+              </View>
 
               <TextInput
                 value={name}
-                onChangeText={setName}
-                placeholder="e.g. Weekend Places"
-                placeholderTextColor="#a1a1aa"
+                onChangeText={(value) => {
+                  setName(value);
+                  if (error) setError("");
+                }}
+                onFocus={() => setFocusedField("name")}
+                onBlur={() => setFocusedField(null)}
+                placeholder="Enter collection name"
+                placeholderTextColor={colors.textMuted}
                 maxLength={50}
                 autoCapitalize="sentences"
-                style={styles.input}
+                editable={!createCollection.isPending}
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: colors.surface,
+                    color: colors.text,
+                    borderColor:
+                      focusedField === "name" ? accentBg : colors.border,
+                  },
+                ]}
               />
-
-              <Text style={styles.characterCount}>{name.length}/50</Text>
             </View>
 
             <View style={styles.field}>
-              <Text style={styles.label}>Description</Text>
+              <View style={styles.labelRow}>
+                <Text style={[styles.label, { color: colors.text }]}>
+                  Description
+                </Text>
+                <Text style={[styles.counter, { color: colors.textMuted }]}>
+                  {description.length}/200
+                </Text>
+              </View>
 
               <TextInput
                 value={description}
                 onChangeText={setDescription}
-                placeholder="What is this collection about?"
-                placeholderTextColor="#a1a1aa"
+                onFocus={() => setFocusedField("desc")}
+                onBlur={() => setFocusedField(null)}
+                placeholder="Add an optional description"
+                placeholderTextColor={colors.textMuted}
                 multiline
                 maxLength={200}
                 textAlignVertical="top"
-                style={[styles.input, styles.descriptionInput]}
+                editable={!createCollection.isPending}
+                style={[
+                  styles.input,
+                  styles.descInput,
+                  {
+                    backgroundColor: colors.surface,
+                    color: colors.text,
+                    borderColor:
+                      focusedField === "desc" ? accentBg : colors.border,
+                  },
+                ]}
               />
-
-              <Text style={styles.characterCount}>
-                {description.length}/200
-              </Text>
             </View>
 
             <Pressable
-              style={styles.visibilityRow}
-              onPress={() => setIsPrivate((current) => !current)}
+              onPress={() => setIsPrivate((prev) => !prev)}
+              disabled={createCollection.isPending}
+              style={[
+                styles.privacyRow,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                },
+              ]}
             >
               <View
-                style={[styles.checkbox, isPrivate && styles.checkboxActive]}
+                style={[
+                  styles.privacyIcon,
+                  {
+                    backgroundColor: colors.background,
+                    borderColor: colors.border,
+                  },
+                ]}
               >
-                {isPrivate ? (
-                  <Check size={15} strokeWidth={2.5} color="#ffffff" />
-                ) : null}
+                <Lock size={16} strokeWidth={2} color={colors.icon} />
               </View>
 
-              <View style={styles.visibilityContent}>
-                <Text style={styles.visibilityTitle}>Private Collection</Text>
-
-                <Text style={styles.visibilityText}>
-                  Only you can see this collection
+              <View style={styles.privacyBody}>
+                <Text style={[styles.privacyTitle, { color: colors.text }]}>
+                  Private Collection
                 </Text>
+                <Text style={[styles.privacySub, { color: colors.textMuted }]}>
+                  Only visible to you
+                </Text>
+              </View>
+
+              <View
+                style={[
+                  styles.switchTrack,
+                  {
+                    backgroundColor: isPrivate
+                      ? accentBg
+                      : isDark
+                        ? colors.borderStrong
+                        : "#D4D4D8",
+                  },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.switchThumb,
+                    {
+                      backgroundColor: isPrivate ? accentFg : "#FFFFFF",
+                      alignSelf: isPrivate ? "flex-end" : "flex-start",
+                    },
+                  ]}
+                />
               </View>
             </Pressable>
 
-            {error ? <Text style={styles.error}>{error}</Text> : null}
+            {error ? (
+              <View
+                style={[
+                  styles.errorBanner,
+                  { backgroundColor: colors.dangerSubtle },
+                ]}
+              >
+                <AlertCircle size={15} strokeWidth={2} color={colors.danger} />
+                <Text style={[styles.errorText, { color: colors.danger }]}>
+                  {error}
+                </Text>
+              </View>
+            ) : null}
 
             <Pressable
-              style={[
-                styles.createButton,
-                (!name.trim() || createCollection.isPending) &&
-                  styles.createButtonDisabled,
-              ]}
               onPress={handleCreate}
-              disabled={!name.trim() || createCollection.isPending}
+              disabled={!canSubmit}
+              style={({ pressed }) => [
+                styles.submitBtn,
+                {
+                  backgroundColor: accentBg,
+                  opacity: !canSubmit ? 0.4 : pressed ? 0.85 : 1,
+                },
+              ]}
             >
               {createCollection.isPending ? (
-                <ActivityIndicator size="small" color="#ffffff" />
+                <ActivityIndicator size="small" color={accentFg} />
               ) : (
-                <Text style={styles.createButtonText}>Create Collection</Text>
+                <Text style={[styles.submitText, { color: accentFg }]}>
+                  Create Collection
+                </Text>
               )}
             </Pressable>
           </View>
@@ -201,155 +322,143 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: "flex-end",
   },
-
   backdrop: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: "rgba(0,0,0,0.45)",
+    backgroundColor: "rgba(0, 0, 0, 0.52)",
   },
-
   sheet: {
     paddingHorizontal: 18,
     paddingTop: 10,
-    paddingBottom: 30,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    backgroundColor: "#ffffff",
+    borderTopLeftRadius: 26,
+    borderTopRightRadius: 26,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
-
   handle: {
     alignSelf: "center",
-    width: 42,
+    width: 38,
     height: 4,
-    marginBottom: 18,
-    borderRadius: 4,
-    backgroundColor: "#d4d4d8",
+    borderRadius: 2,
+    marginBottom: 16,
   },
-
   header: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: 12,
   },
-
+  headerText: {
+    flex: 1,
+  },
   title: {
-    fontSize: 20,
-    fontWeight: "700",
-    color: "#18181b",
+    fontSize: 19,
+    fontWeight: "800",
+    letterSpacing: -0.4,
   },
-
   subtitle: {
-    marginTop: 4,
+    marginTop: 3,
     fontSize: 13,
-    color: "#71717a",
   },
-
-  closeButton: {
-    width: 38,
-    height: 38,
+  closeBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 19,
-    backgroundColor: "#f4f4f5",
   },
-
   form: {
-    marginTop: 22,
+    marginTop: 20,
+    gap: 16,
   },
-
   field: {
-    marginBottom: 18,
+    gap: 7,
   },
-
+  labelRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
   label: {
-    marginBottom: 8,
     fontSize: 13,
     fontWeight: "600",
-    color: "#18181b",
   },
-
+  counter: {
+    fontSize: 11,
+    fontWeight: "500",
+  },
   input: {
     minHeight: 48,
     paddingHorizontal: 14,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: "#e4e4e7",
-    borderRadius: 12,
-    fontSize: 14,
-    color: "#18181b",
-    backgroundColor: "#ffffff",
+    fontSize: 15,
   },
-
-  descriptionInput: {
-    minHeight: 90,
-    paddingTop: 13,
+  descInput: {
+    minHeight: 88,
+    paddingTop: 12,
+    paddingBottom: 12,
   },
-
-  characterCount: {
-    marginTop: 5,
-    textAlign: "right",
-    fontSize: 11,
-    color: "#a1a1aa",
-  },
-
-  visibilityRow: {
+  privacyRow: {
     flexDirection: "row",
     alignItems: "center",
-    paddingVertical: 5,
+    padding: 12,
+    borderRadius: 15,
+    borderWidth: StyleSheet.hairlineWidth,
+    gap: 12,
   },
-
-  checkbox: {
-    width: 22,
-    height: 22,
+  privacyIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: "center",
     justifyContent: "center",
-    borderWidth: 1.5,
-    borderColor: "#d4d4d8",
-    borderRadius: 6,
   },
-
-  checkboxActive: {
-    borderColor: "#2563eb",
-    backgroundColor: "#2563eb",
-  },
-
-  visibilityContent: {
+  privacyBody: {
     flex: 1,
-    marginLeft: 11,
   },
-
-  visibilityTitle: {
+  privacyTitle: {
     fontSize: 14,
     fontWeight: "600",
-    color: "#18181b",
   },
-
-  visibilityText: {
-    marginTop: 3,
+  privacySub: {
+    marginTop: 1,
     fontSize: 12,
-    color: "#71717a",
   },
-
-  error: {
-    marginTop: 12,
-    fontSize: 12,
-    color: "#dc2626",
+  switchTrack: {
+    width: 46,
+    height: 26,
+    borderRadius: 13,
+    padding: 3,
+    justifyContent: "center",
   },
-
-  createButton: {
-    minHeight: 50,
+  switchThumb: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+  },
+  errorBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+  },
+  errorText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: "500",
+  },
+  submitBtn: {
+    height: 52,
+    borderRadius: 14,
     alignItems: "center",
     justifyContent: "center",
-    marginTop: 20,
-    borderRadius: 13,
-    backgroundColor: "#2563eb",
+    marginTop: 4,
   },
-
-  createButtonDisabled: {
-    opacity: 0.5,
-  },
-
-  createButtonText: {
-    fontSize: 14,
+  submitText: {
+    fontSize: 15,
     fontWeight: "700",
-    color: "#ffffff",
   },
 });

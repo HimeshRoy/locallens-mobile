@@ -1,6 +1,8 @@
-import { Star } from "lucide-react-native";
-import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
+import { MapPin, Star } from "lucide-react-native";
+import { Image, Pressable, StyleSheet, Text, View } from "react-native";
+
+import { useAppTheme } from "@/hooks/use-theme";
 
 interface PublicReviewsTabProps {
   profile: any;
@@ -8,31 +10,34 @@ interface PublicReviewsTabProps {
 
 export default function PublicReviewsTab({ profile }: PublicReviewsTabProps) {
   const router = useRouter();
+  const { colors } = useAppTheme();
 
   const reviews = profile?.reviews ?? [];
 
   const handleReviewPress = (slug?: string) => {
-    if (!slug) {
-      return;
-    }
+    if (!slug) return;
 
     router.push({
       pathname: "/places/[slug]",
-      params: {
-        slug,
-        scrollTo: "reviews",
-      },
+      params: { slug, scrollTo: "reviews" },
     } as any);
   };
 
   if (!reviews.length) {
     return (
       <View style={styles.empty}>
-        <Star size={28} strokeWidth={1.5} color="#a1a1aa" />
-
-        <Text style={styles.emptyTitle}>No reviews yet</Text>
-
-        <Text style={styles.emptyText}>
+        <View
+          style={[
+            styles.emptyIcon,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}
+        >
+          <Star size={24} strokeWidth={1.6} color={colors.iconMuted} />
+        </View>
+        <Text style={[styles.emptyTitle, { color: colors.text }]}>
+          No reviews yet
+        </Text>
+        <Text style={[styles.emptyText, { color: colors.textMuted }]}>
           Reviews from this user will appear here.
         </Text>
       </View>
@@ -46,51 +51,79 @@ export default function PublicReviewsTab({ profile }: PublicReviewsTabProps) {
           key={review.id}
           style={({ pressed }) => [
             styles.review,
-            pressed && styles.reviewPressed,
+            { borderBottomColor: colors.border },
+            pressed && { backgroundColor: colors.surface },
           ]}
           onPress={() => handleReviewPress(review.place?.slug)}
         >
-          <Image
-            source={{
-              uri:
-                review.place?.coverImage ||
-                "https://placehold.co/100x100/e4e4e7/71717a?text=P",
-            }}
-            style={styles.placeImage}
-          />
+          {review.place?.coverImage ? (
+            <Image
+              source={{ uri: review.place.coverImage }}
+              style={[
+                styles.placeImage,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}
+            />
+          ) : (
+            <View
+              style={[
+                styles.placeImageFallback,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}
+            >
+              <MapPin size={18} strokeWidth={1.8} color={colors.iconMuted} />
+            </View>
+          )}
 
           <View style={styles.reviewContent}>
             <View style={styles.topRow}>
               <View style={styles.placeInfo}>
-                <Text style={styles.placeName} numberOfLines={1}>
+                <Text
+                  style={[styles.placeName, { color: colors.text }]}
+                  numberOfLines={1}
+                >
                   {review.place?.name}
                 </Text>
 
                 {review.place?.city ? (
-                  <Text style={styles.city} numberOfLines={1}>
+                  <Text
+                    style={[styles.city, { color: colors.textMuted }]}
+                    numberOfLines={1}
+                  >
                     {review.place.city}
                   </Text>
                 ) : null}
               </View>
 
-              <View style={styles.rating}>
+              <View
+                style={[
+                  styles.ratingPill,
+                  {
+                    backgroundColor: colors.surface,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
                 <Star
-                  size={13}
-                  strokeWidth={1.8}
-                  color="#f59e0b"
-                  fill="#f59e0b"
+                  size={11}
+                  strokeWidth={2}
+                  color={colors.text}
+                  fill={colors.text}
                 />
-
-                <Text style={styles.ratingText}>{review.rating}</Text>
+                <Text style={[styles.ratingText, { color: colors.text }]}>
+                  {review.rating}
+                </Text>
               </View>
             </View>
 
             {review.comment ? (
-              <Text style={styles.comment}>{review.comment}</Text>
+              <Text style={[styles.comment, { color: colors.textSecondary }]}>
+                {review.comment}
+              </Text>
             ) : null}
 
             {review.createdAt ? (
-              <Text style={styles.date}>
+              <Text style={[styles.date, { color: colors.textMuted }]}>
                 {new Date(review.createdAt).toLocaleDateString("en-IN", {
                   month: "short",
                   year: "numeric",
@@ -107,104 +140,99 @@ export default function PublicReviewsTab({ profile }: PublicReviewsTabProps) {
 const styles = StyleSheet.create({
   container: {
     width: "100%",
-    paddingTop: 4,
-    paddingBottom: 120,
+    paddingBottom: 32,
   },
-
   review: {
     width: "100%",
     flexDirection: "row",
     alignItems: "flex-start",
     paddingVertical: 14,
-    paddingHorizontal: 20,
-    borderBottomWidth: 1,
-    borderBottomColor: "#f0f0f2",
+    paddingHorizontal: 16,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
-
-  reviewPressed: {
-    opacity: 0.65,
-  },
-
   placeImage: {
     width: 52,
     height: 52,
-    borderRadius: 14,
-    backgroundColor: "#f4f4f5",
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
   },
-
+  placeImageFallback: {
+    width: 52,
+    height: 52,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   reviewContent: {
     flex: 1,
     minWidth: 0,
     marginLeft: 12,
   },
-
   topRow: {
     flexDirection: "row",
     alignItems: "flex-start",
     justifyContent: "space-between",
+    gap: 10,
   },
-
   placeInfo: {
     flex: 1,
-    marginRight: 10,
   },
-
   placeName: {
     fontSize: 14,
-    fontWeight: "600",
-    color: "#18181b",
+    fontWeight: "700",
+    letterSpacing: -0.2,
   },
-
   city: {
     marginTop: 2,
-    fontSize: 11,
-    color: "#71717a",
+    fontSize: 12,
   },
-
-  rating: {
+  ratingPill: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 3,
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
   },
-
   ratingText: {
     fontSize: 12,
-    fontWeight: "600",
-    color: "#18181b",
+    fontWeight: "700",
   },
-
   comment: {
     marginTop: 7,
-    fontSize: 13,
+    fontSize: 13.5,
     lineHeight: 19,
-    color: "#27272a",
     flexShrink: 1,
   },
-
   date: {
-    marginTop: 7,
-    fontSize: 10,
-    color: "#a1a1aa",
+    marginTop: 6,
+    fontSize: 11,
+    fontWeight: "500",
   },
-
   empty: {
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 30,
-    paddingVertical: 60,
+    paddingHorizontal: 32,
+    paddingVertical: 56,
   },
-
+  emptyIcon: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   emptyTitle: {
-    marginTop: 12,
+    marginTop: 14,
     fontSize: 16,
-    fontWeight: "600",
-    color: "#18181b",
+    fontWeight: "700",
   },
-
   emptyText: {
     marginTop: 5,
     fontSize: 13,
-    color: "#71717a",
     textAlign: "center",
   },
 });

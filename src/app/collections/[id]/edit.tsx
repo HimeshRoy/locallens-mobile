@@ -1,3 +1,15 @@
+import { useLocalSearchParams, useRouter } from "expo-router";
+import {
+  ArrowLeft,
+  Folder,
+  Globe2,
+  Lock,
+  RefreshCw,
+  Save,
+  Trash2,
+  X,
+} from "lucide-react-native";
+import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -6,38 +18,35 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
+  ToastAndroid,
   View,
 } from "react-native";
-import { useLocalSearchParams, useRouter } from "expo-router";
-import {
-  Globe2,
-  Lock,
-  Save,
-  Trash2,
-} from "lucide-react-native";
-import { useEffect, useState } from "react";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-import Navbar from "../../../components/Navbar";
-import { useCollection } from "../../../hooks/useCollection";
-import { useUpdateCollection } from "../../../hooks/useUpdateCollection";
-import { useDeleteCollection } from "../../../hooks/useDeleteCollection";
+import { useAppTheme } from "@/hooks/use-theme";
+import { useCollection } from "@/hooks/useCollection";
+import { useDeleteCollection } from "@/hooks/useDeleteCollection";
+import { useUpdateCollection } from "@/hooks/useUpdateCollection";
+
+const BRAND_BLUE = "#1D4ED8";
+const QUICK_EMOJIS = ["📍", "☕", "🍜", "🌄", "✨", "❤️", "🏖️", "🌃"];
+
+const showFeedback = (message: string) => {
+  if (Platform.OS === "android") {
+    ToastAndroid.show(message, ToastAndroid.SHORT);
+  }
+};
 
 export default function EditCollectionPage() {
   const router = useRouter();
+  const { colors, isDark } = useAppTheme();
 
-  const { id } = useLocalSearchParams<{
-    id: string;
-  }>();
-
+  const { id } = useLocalSearchParams<{ id: string }>();
   const collectionId = Array.isArray(id) ? id[0] : id;
 
-  const { data, isLoading, isError } =
-    useCollection(collectionId);
-
+  const { data, isLoading, isError, refetch } = useCollection(collectionId);
   const updateCollection = useUpdateCollection();
   const deleteCollection = useDeleteCollection();
 
@@ -47,17 +56,40 @@ export default function EditCollectionPage() {
   const [emoji, setEmoji] = useState("");
   const [description, setDescription] = useState("");
   const [isPrivate, setIsPrivate] = useState(false);
+  const [focusedField, setFocusedField] = useState<
+    "name" | "emoji" | "description" | null
+  >(null);
+
+  const accentBg = isDark ? "#FFFFFF" : BRAND_BLUE;
+  const accentFg = isDark ? "#0A0A0A" : "#FFFFFF";
 
   useEffect(() => {
-    if (!collection) {
-      return;
-    }
+    if (!collection) return;
 
     setName(collection.name ?? "");
     setEmoji(collection.emoji ?? "");
     setDescription(collection.description ?? "");
     setIsPrivate(Boolean(collection.isPrivate));
   }, [collection]);
+
+  const saving = updateCollection.isPending;
+  const deleting = deleteCollection.isPending;
+
+  const hasChanges =
+    name !== (collection?.name ?? "") ||
+    emoji !== (collection?.emoji ?? "") ||
+    description !== (collection?.description ?? "") ||
+    isPrivate !== Boolean(collection?.isPrivate);
+
+  const canSave = hasChanges && name.trim().length >= 2 && !saving && !deleting;
+
+  const handleBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace(`/collections/${collectionId}` as any);
+    }
+  };
 
   const handleSave = () => {
     const trimmedName = name.trim();
@@ -102,23 +134,20 @@ export default function EditCollectionPage() {
         payload: {
           name: trimmedName,
           emoji: trimmedEmoji || undefined,
-          description:
-            trimmedDescription || undefined,
+          description: trimmedDescription || undefined,
           isPrivate,
         },
       },
       {
         onSuccess: () => {
-          router.replace(
-            `/collections/${collectionId}` as any,
-          );
+          showFeedback("Collection updated.");
+          router.replace(`/collections/${collectionId}` as any);
         },
         onError: (error: any) => {
           const message =
             error?.response?.data?.message ||
             "Unable to update collection. Please try again.";
-
-          Alert.alert("Update failed", message);
+          Alert.alert("Update Failed", message);
         },
       },
     );
@@ -127,31 +156,23 @@ export default function EditCollectionPage() {
   const handleDelete = () => {
     Alert.alert(
       "Delete Collection",
-      "Are you sure you want to delete this collection? All places saved inside it will be removed from the collection.",
+      `Delete "${collection?.name}"? All saved links inside this collection will be removed.`,
       [
-        {
-          text: "Cancel",
-          style: "cancel",
-        },
+        { text: "Cancel", style: "cancel" },
         {
           text: "Delete",
           style: "destructive",
           onPress: () => {
             deleteCollection.mutate(collectionId, {
               onSuccess: () => {
-                router.replace(
-                  "/(tabs)/profile" as any,
-                );
+                showFeedback("Collection deleted.");
+                router.replace("/(tabs)/profile" as any);
               },
               onError: (error: any) => {
                 const message =
                   error?.response?.data?.message ||
                   "Unable to delete collection. Please try again.";
-
-                Alert.alert(
-                  "Delete failed",
-                  message,
-                );
+                Alert.alert("Delete Failed", message);
               },
             });
           },
@@ -162,276 +183,548 @@ export default function EditCollectionPage() {
 
   if (isLoading) {
     return (
-      <SafeAreaView style={styles.screen}>
-        <Navbar />
+      <SafeAreaView
+        style={[styles.screen, { backgroundColor: colors.background }]}
+        edges={["top", "bottom"]}
+      >
+        <View style={[styles.topBar, { borderBottomColor: colors.border }]}>
+          <Pressable
+            onPress={handleBack}
+            hitSlop={10}
+            style={[
+              styles.iconBtn,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
+          >
+            <ArrowLeft size={19} strokeWidth={2.2} color={colors.text} />
+          </Pressable>
+          <Text style={[styles.topTitle, { color: colors.text }]}>
+            Edit Collection
+          </Text>
+          <View style={styles.topSpacer} />
+        </View>
 
-        <SafeAreaView
-          style={styles.safeContent}
-          edges={["bottom"]}
-        >
-          <View style={styles.center}>
-            <ActivityIndicator
-              size="large"
-              color="#2563eb"
-            />
-
-            <Text style={styles.loadingText}>
-              Loading collection...
-            </Text>
-          </View>
-        </SafeAreaView>
+        <View style={styles.center}>
+          <ActivityIndicator size="large" color={accentBg} />
+          <Text style={[styles.loadingText, { color: colors.textMuted }]}>
+            Loading collection...
+          </Text>
+        </View>
       </SafeAreaView>
     );
   }
 
   if (isError || !collection) {
     return (
-      <SafeAreaView style={styles.screen}>
-        <Navbar />
+      <SafeAreaView
+        style={[styles.screen, { backgroundColor: colors.background }]}
+        edges={["top", "bottom"]}
+      >
+        <View style={[styles.topBar, { borderBottomColor: colors.border }]}>
+          <Pressable
+            onPress={handleBack}
+            hitSlop={10}
+            style={[
+              styles.iconBtn,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
+          >
+            <ArrowLeft size={19} strokeWidth={2.2} color={colors.text} />
+          </Pressable>
+          <Text style={[styles.topTitle, { color: colors.text }]}>
+            Edit Collection
+          </Text>
+          <View style={styles.topSpacer} />
+        </View>
 
-        <SafeAreaView
-          style={styles.safeContent}
-          edges={["bottom"]}
-        >
-          <View style={styles.center}>
-            <Text style={styles.errorTitle}>
-              Unable to load collection
-            </Text>
+        <View style={styles.center}>
+          <View
+            style={[
+              styles.stateIconCircle,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
+          >
+            <Folder size={26} strokeWidth={1.7} color={colors.iconMuted} />
+          </View>
+          <Text style={[styles.stateTitle, { color: colors.text }]}>
+            Unable to load collection
+          </Text>
+          <Text style={[styles.stateSubtitle, { color: colors.textSecondary }]}>
+            This collection could not be found or you do not have access to it.
+          </Text>
 
-            <Text style={styles.errorText}>
-              The collection could not be found or you do
-              not have access to it.
-            </Text>
+          <View style={styles.stateActions}>
+            <Pressable
+              onPress={() => refetch?.()}
+              style={({ pressed }) => [
+                styles.primaryPill,
+                { backgroundColor: accentBg, opacity: pressed ? 0.85 : 1 },
+              ]}
+            >
+              <RefreshCw size={15} strokeWidth={2.2} color={accentFg} />
+              <Text style={[styles.primaryPillText, { color: accentFg }]}>
+                Try Again
+              </Text>
+            </Pressable>
 
             <Pressable
-              style={styles.backButton}
-              onPress={() => router.back()}
+              onPress={handleBack}
+              style={({ pressed }) => [
+                styles.secondaryPill,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                  opacity: pressed ? 0.75 : 1,
+                },
+              ]}
             >
-              <Text style={styles.backButtonText}>
+              <Text style={[styles.secondaryPillText, { color: colors.text }]}>
                 Go Back
               </Text>
             </Pressable>
           </View>
-        </SafeAreaView>
+        </View>
       </SafeAreaView>
     );
   }
 
-  const saving = updateCollection.isPending;
-  const deleting = deleteCollection.isPending;
-
   return (
-    <SafeAreaView style={styles.screen}>
-      <Navbar />
-
-      <SafeAreaView
-        style={styles.safeContent}
-        edges={["bottom"]}
+    <SafeAreaView
+      style={[styles.screen, { backgroundColor: colors.background }]}
+      edges={["top", "bottom"]}
+    >
+      {/* Top Bar */}
+      <View
+        style={[
+          styles.topBar,
+          {
+            backgroundColor: colors.background,
+            borderBottomColor: colors.border,
+          },
+        ]}
       >
-        <KeyboardAvoidingView
-          style={styles.keyboard}
-          behavior={
-            Platform.OS === "ios"
-              ? "padding"
-              : undefined
-          }
+        <Pressable
+          onPress={handleBack}
+          hitSlop={10}
+          accessibilityLabel="Go back"
+          style={({ pressed }) => [
+            styles.iconBtn,
+            {
+              backgroundColor: pressed ? colors.surfacePressed : colors.surface,
+              borderColor: colors.border,
+            },
+          ]}
         >
-          <ScrollView
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={styles.content}
-            keyboardShouldPersistTaps="handled"
-          >
-            <View style={styles.topBar}>
-              <View style={styles.titleContainer}>
-                <Text style={styles.title}>
-                  Edit Collection
-                </Text>
+          <ArrowLeft size={19} strokeWidth={2.2} color={colors.text} />
+        </Pressable>
 
-                <Text style={styles.subtitle}>
-                  Update your collection details
-                </Text>
-              </View>
+        <Text style={[styles.topTitle, { color: colors.text }]}>
+          Edit Collection
+        </Text>
+
+        <View style={styles.topSpacer} />
+      </View>
+
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+      >
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={styles.content}
+          keyboardShouldPersistTaps="handled"
+        >
+          {/* Live Preview Card */}
+          <View
+            style={[
+              styles.previewCard,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            <View
+              style={[
+                styles.previewIcon,
+                {
+                  backgroundColor: colors.background,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              {emoji.trim() ? (
+                <Text style={styles.previewEmoji}>{emoji.trim()}</Text>
+              ) : (
+                <Folder size={22} strokeWidth={1.9} color={accentBg} />
+              )}
             </View>
 
-            <View style={styles.form}>
-              <View style={styles.section}>
-                <Text style={styles.label}>
-                  Collection Name
-                </Text>
+            <View style={styles.flex}>
+              <Text
+                numberOfLines={1}
+                style={[styles.previewName, { color: colors.text }]}
+              >
+                {name.trim() || "Untitled Collection"}
+              </Text>
+              <Text
+                numberOfLines={1}
+                style={[styles.previewDesc, { color: colors.textMuted }]}
+              >
+                {description.trim() || "No description added"}
+              </Text>
+            </View>
+
+            <View
+              style={[
+                styles.previewBadge,
+                {
+                  backgroundColor: colors.background,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              {isPrivate ? (
+                <Lock size={11} strokeWidth={2.2} color={colors.textMuted} />
+              ) : (
+                <Globe2 size={11} strokeWidth={2.2} color={colors.textMuted} />
+              )}
+              <Text
+                style={[
+                  styles.previewBadgeText,
+                  { color: colors.textSecondary },
+                ]}
+              >
+                {isPrivate ? "Private" : "Public"}
+              </Text>
+            </View>
+          </View>
+
+          {/* Details Section */}
+          <View style={styles.section}>
+            <Text style={[styles.sectionLabel, { color: colors.textMuted }]}>
+              DETAILS
+            </Text>
+
+            <View style={styles.fields}>
+              {/* Collection Name */}
+              <View style={styles.field}>
+                <View style={styles.labelRow}>
+                  <Text style={[styles.label, { color: colors.text }]}>
+                    Collection name
+                  </Text>
+                  <Text style={[styles.counter, { color: colors.textMuted }]}>
+                    {name.length}/50
+                  </Text>
+                </View>
 
                 <TextInput
                   value={name}
                   onChangeText={setName}
+                  onFocus={() => setFocusedField("name")}
+                  onBlur={() => setFocusedField(null)}
                   placeholder="Enter collection name"
-                  placeholderTextColor="#a1a1aa"
+                  placeholderTextColor={colors.textMuted}
                   maxLength={50}
-                  style={styles.input}
                   autoCapitalize="sentences"
+                  editable={!saving && !deleting}
+                  style={[
+                    styles.input,
+                    {
+                      backgroundColor: colors.surface,
+                      color: colors.text,
+                      borderColor:
+                        focusedField === "name" ? accentBg : colors.border,
+                    },
+                  ]}
                 />
-
-                <Text style={styles.counter}>
-                  {name.length}/50
-                </Text>
               </View>
 
-              <View style={styles.section}>
-                <Text style={styles.label}>
-                  Collection Icon
-                </Text>
+              {/* Collection Icon / Emoji */}
+              <View style={styles.field}>
+                <View style={styles.labelRow}>
+                  <Text style={[styles.label, { color: colors.text }]}>
+                    Icon
+                  </Text>
+                  <Text style={[styles.counter, { color: colors.textMuted }]}>
+                    Optional
+                  </Text>
+                </View>
 
-                <TextInput
-                  value={emoji}
-                  onChangeText={setEmoji}
-                  placeholder="Add an icon"
-                  placeholderTextColor="#a1a1aa"
-                  maxLength={10}
-                  style={styles.input}
-                />
+                <View
+                  style={[
+                    styles.emojiInputWrap,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor:
+                        focusedField === "emoji" ? accentBg : colors.border,
+                    },
+                  ]}
+                >
+                  <TextInput
+                    value={emoji}
+                    onChangeText={setEmoji}
+                    onFocus={() => setFocusedField("emoji")}
+                    onBlur={() => setFocusedField(null)}
+                    placeholder="Pick below or type an emoji"
+                    placeholderTextColor={colors.textMuted}
+                    maxLength={10}
+                    editable={!saving && !deleting}
+                    style={[styles.emojiInput, { color: colors.text }]}
+                  />
 
-                <Text style={styles.counter}>
-                  {emoji.length}/10
-                </Text>
+                  {emoji.length > 0 ? (
+                    <Pressable
+                      onPress={() => setEmoji("")}
+                      hitSlop={10}
+                      accessibilityLabel="Clear icon"
+                      style={[
+                        styles.clearCircle,
+                        { backgroundColor: colors.borderStrong },
+                      ]}
+                    >
+                      <X
+                        size={12}
+                        strokeWidth={2.5}
+                        color={isDark ? "#0A0A0A" : "#FFFFFF"}
+                      />
+                    </Pressable>
+                  ) : null}
+                </View>
+
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.emojiRail}
+                >
+                  {QUICK_EMOJIS.map((item) => {
+                    const selected = emoji.trim() === item;
+                    return (
+                      <Pressable
+                        key={item}
+                        onPress={() => setEmoji(selected ? "" : item)}
+                        disabled={saving || deleting}
+                        style={[
+                          styles.emojiChip,
+                          {
+                            backgroundColor: selected
+                              ? accentBg
+                              : colors.surface,
+                            borderColor: selected ? accentBg : colors.border,
+                          },
+                        ]}
+                      >
+                        <Text style={styles.emojiChipText}>{item}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
               </View>
 
-              <View style={styles.section}>
-                <Text style={styles.label}>
-                  Description
-                </Text>
+              {/* Description */}
+              <View style={styles.field}>
+                <View style={styles.labelRow}>
+                  <Text style={[styles.label, { color: colors.text }]}>
+                    Description
+                  </Text>
+                  <Text style={[styles.counter, { color: colors.textMuted }]}>
+                    {description.length}/300
+                  </Text>
+                </View>
 
                 <TextInput
                   value={description}
                   onChangeText={setDescription}
-                  placeholder="Add a description"
-                  placeholderTextColor="#a1a1aa"
+                  onFocus={() => setFocusedField("description")}
+                  onBlur={() => setFocusedField(null)}
+                  placeholder="What kind of places belong here?"
+                  placeholderTextColor={colors.textMuted}
                   maxLength={300}
                   multiline
                   textAlignVertical="top"
+                  editable={!saving && !deleting}
                   style={[
                     styles.input,
                     styles.textArea,
+                    {
+                      backgroundColor: colors.surface,
+                      color: colors.text,
+                      borderColor:
+                        focusedField === "description"
+                          ? accentBg
+                          : colors.border,
+                    },
                   ]}
                 />
+              </View>
+            </View>
+          </View>
 
-                <Text style={styles.counter}>
-                  {description.length}/300
+          {/* Visibility Section */}
+          <View style={styles.section}>
+            <Text style={[styles.sectionLabel, { color: colors.textMuted }]}>
+              VISIBILITY
+            </Text>
+
+            <Pressable
+              onPress={() => setIsPrivate((prev) => !prev)}
+              disabled={saving || deleting}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: isPrivate }}
+              style={[
+                styles.visibilityCard,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              <View
+                style={[
+                  styles.visibilityIcon,
+                  {
+                    backgroundColor: colors.background,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                {isPrivate ? (
+                  <Lock size={18} strokeWidth={1.9} color={colors.icon} />
+                ) : (
+                  <Globe2 size={18} strokeWidth={1.9} color={colors.icon} />
+                )}
+              </View>
+
+              <View style={styles.visibilityContent}>
+                <Text style={[styles.visibilityTitle, { color: colors.text }]}>
+                  {isPrivate ? "Private Collection" : "Public Collection"}
+                </Text>
+                <Text
+                  style={[styles.visibilityDesc, { color: colors.textMuted }]}
+                >
+                  {isPrivate
+                    ? "Only you can view this collection."
+                    : "Anyone viewing your profile can see this collection."}
                 </Text>
               </View>
 
-              <View style={styles.visibilityCard}>
-                <View style={styles.visibilityIcon}>
-                  {isPrivate ? (
-                    <Lock
-                      size={20}
-                      strokeWidth={1.8}
-                      color="#18181b"
-                    />
-                  ) : (
-                    <Globe2
-                      size={20}
-                      strokeWidth={1.8}
-                      color="#18181b"
-                    />
-                  )}
-                </View>
-
-                <View style={styles.visibilityContent}>
-                  <Text style={styles.visibilityTitle}>
-                    {isPrivate
-                      ? "Private Collection"
-                      : "Public Collection"}
-                  </Text>
-
-                  <Text
-                    style={
-                      styles.visibilityDescription
-                    }
-                  >
-                    {isPrivate
-                      ? "Only you can see this collection."
-                      : "This collection can be visible to other users."}
-                  </Text>
-                </View>
-
-                <Switch
-                  value={isPrivate}
-                  onValueChange={setIsPrivate}
+              <View
+                style={[
+                  styles.switchTrack,
+                  {
+                    backgroundColor: isPrivate
+                      ? accentBg
+                      : isDark
+                        ? colors.borderStrong
+                        : "#D4D4D8",
+                  },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.switchThumb,
+                    {
+                      backgroundColor: isPrivate ? accentFg : "#FFFFFF",
+                      alignSelf: isPrivate ? "flex-end" : "flex-start",
+                    },
+                  ]}
                 />
               </View>
+            </Pressable>
+          </View>
+
+          {/* Danger Zone */}
+          <View style={styles.section}>
+            <Text style={[styles.sectionLabel, { color: colors.danger }]}>
+              DANGER ZONE
+            </Text>
+
+            <View
+              style={[
+                styles.dangerCard,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: isDark ? "rgba(239, 68, 68, 0.28)" : "#FECACA",
+                },
+              ]}
+            >
+              <Text
+                style={[styles.dangerDesc, { color: colors.textSecondary }]}
+              >
+                Deleting this collection permanently removes the list and all
+                saved place links inside it.
+              </Text>
 
               <Pressable
-                style={[
-                  styles.saveButton,
-                  saving && styles.disabledButton,
-                ]}
-                onPress={handleSave}
+                onPress={handleDelete}
                 disabled={saving || deleting}
+                style={({ pressed }) => [
+                  styles.deleteButton,
+                  {
+                    backgroundColor: colors.dangerSubtle,
+                    opacity: deleting ? 0.55 : pressed ? 0.78 : 1,
+                  },
+                ]}
               >
-                {saving ? (
-                  <ActivityIndicator color="#ffffff" />
+                {deleting ? (
+                  <ActivityIndicator size="small" color={colors.danger} />
                 ) : (
                   <>
-                    <Save
-                      size={19}
-                      strokeWidth={2}
-                      color="#ffffff"
-                    />
-
+                    <Trash2 size={16} strokeWidth={2} color={colors.danger} />
                     <Text
-                      style={styles.saveButtonText}
+                      style={[
+                        styles.deleteButtonText,
+                        { color: colors.danger },
+                      ]}
                     >
-                      Save Changes
+                      Delete Collection
                     </Text>
                   </>
                 )}
               </Pressable>
-
-              <View style={styles.dangerSection}>
-                <Text style={styles.dangerTitle}>
-                  Danger Zone
-                </Text>
-
-                <Text
-                  style={styles.dangerDescription}
-                >
-                  Deleting this collection permanently
-                  removes the collection and its saved
-                  places.
-                </Text>
-
-                <Pressable
-                  style={[
-                    styles.deleteButton,
-                    deleting &&
-                      styles.disabledDeleteButton,
-                  ]}
-                  onPress={handleDelete}
-                  disabled={saving || deleting}
-                >
-                  {deleting ? (
-                    <ActivityIndicator color="#dc2626" />
-                  ) : (
-                    <>
-                      <Trash2
-                        size={19}
-                        strokeWidth={2}
-                        color="#dc2626"
-                      />
-
-                      <Text
-                        style={
-                          styles.deleteButtonText
-                        }
-                      >
-                        Delete Collection
-                      </Text>
-                    </>
-                  )}
-                </Pressable>
-              </View>
             </View>
-          </ScrollView>
-        </KeyboardAvoidingView>
-      </SafeAreaView>
+          </View>
+        </ScrollView>
+
+        {/* Sticky Bottom Save Bar */}
+        <View
+          style={[
+            styles.footerBar,
+            {
+              backgroundColor: colors.background,
+              borderTopColor: colors.border,
+            },
+          ]}
+        >
+          <Pressable
+            onPress={handleSave}
+            disabled={!canSave}
+            style={({ pressed }) => [
+              styles.saveButton,
+              {
+                backgroundColor: accentBg,
+                opacity: !canSave ? 0.38 : pressed ? 0.85 : 1,
+              },
+            ]}
+          >
+            {saving ? (
+              <View style={styles.btnInner}>
+                <ActivityIndicator size="small" color={accentFg} />
+                <Text style={[styles.saveButtonText, { color: accentFg }]}>
+                  Saving...
+                </Text>
+              </View>
+            ) : (
+              <View style={styles.btnInner}>
+                <Save size={17} strokeWidth={2.2} color={accentFg} />
+                <Text style={[styles.saveButtonText, { color: accentFg }]}>
+                  Save Changes
+                </Text>
+              </View>
+            )}
+          </Pressable>
+        </View>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
@@ -439,228 +732,301 @@ export default function EditCollectionPage() {
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: "#ffffff",
   },
-
-  safeContent: {
+  flex: {
     flex: 1,
   },
-
-  keyboard: {
-    flex: 1,
-  },
-
-  content: {
-    paddingHorizontal: 16,
-    paddingTop: 18,
-    paddingBottom: 50,
-  },
-
   topBar: {
-    alignItems: "center",
-    marginBottom: 28,
-  },
-
-  titleContainer: {
-    alignItems: "center",
-  },
-
-  title: {
-    fontSize: 21,
-    fontWeight: "700",
-    color: "#18181b",
-  },
-
-  subtitle: {
-    marginTop: 4,
-    fontSize: 13,
-    color: "#71717a",
-  },
-
-  form: {
-    gap: 22,
-  },
-
-  section: {
-    position: "relative",
-  },
-
-  label: {
-    marginBottom: 9,
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#27272a",
-  },
-
-  input: {
-    minHeight: 52,
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
-    borderRadius: 14,
-    paddingHorizontal: 15,
-    fontSize: 15,
-    color: "#18181b",
-    backgroundColor: "#fafafa",
-  },
-
-  textArea: {
-    minHeight: 120,
-    paddingTop: 14,
-    paddingBottom: 14,
-  },
-
-  counter: {
-    alignSelf: "flex-end",
-    marginTop: 6,
-    fontSize: 11,
-    color: "#a1a1aa",
-  },
-
-  visibilityCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    padding: 15,
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
-    borderRadius: 16,
-    backgroundColor: "#fafafa",
-  },
-
-  visibilityIcon: {
-    width: 42,
-    height: 42,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
-    borderRadius: 21,
-    backgroundColor: "#ffffff",
-  },
-
-  visibilityContent: {
-    flex: 1,
-    marginLeft: 12,
-    marginRight: 10,
-  },
-
-  visibilityTitle: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: "#18181b",
-  },
-
-  visibilityDescription: {
-    marginTop: 3,
-    fontSize: 12,
-    lineHeight: 17,
-    color: "#71717a",
-  },
-
-  saveButton: {
     height: 54,
     flexDirection: "row",
     alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 16,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  iconBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
     justifyContent: "center",
-    gap: 9,
+  },
+  topTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+    letterSpacing: -0.2,
+  },
+  topSpacer: {
+    width: 36,
+  },
+  content: {
+    paddingHorizontal: 16,
+    paddingTop: 18,
+    paddingBottom: 32,
+    gap: 24,
+  },
+  previewCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 13,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    gap: 12,
+  },
+  previewIcon: {
+    width: 46,
+    height: 46,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  previewEmoji: {
+    fontSize: 22,
+  },
+  previewName: {
+    fontSize: 15.5,
+    fontWeight: "700",
+    letterSpacing: -0.2,
+  },
+  previewDesc: {
     marginTop: 2,
-    borderRadius: 15,
-    backgroundColor: "#2563eb",
+    fontSize: 12,
   },
-
-  saveButtonText: {
-    fontSize: 15,
+  previewBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  previewBadgeText: {
+    fontSize: 11,
+    fontWeight: "600",
+  },
+  section: {
+    gap: 12,
+  },
+  sectionLabel: {
+    fontSize: 11,
     fontWeight: "700",
-    color: "#ffffff",
+    letterSpacing: 1.3,
+    marginLeft: 2,
   },
-
-  disabledButton: {
-    opacity: 0.65,
+  fields: {
+    gap: 18,
   },
-
-  dangerSection: {
-    marginTop: 18,
-    paddingTop: 24,
-    borderTopWidth: 1,
-    borderTopColor: "#e4e4e7",
+  field: {
+    gap: 7,
   },
-
-  dangerTitle: {
-    fontSize: 15,
-    fontWeight: "700",
-    color: "#dc2626",
+  labelRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
   },
-
-  dangerDescription: {
-    marginTop: 7,
+  label: {
     fontSize: 13,
-    lineHeight: 19,
-    color: "#71717a",
+    fontWeight: "600",
   },
-
+  counter: {
+    fontSize: 11.5,
+    fontWeight: "500",
+  },
+  input: {
+    minHeight: 50,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    fontSize: 15,
+  },
+  textArea: {
+    minHeight: 110,
+    paddingTop: 12,
+    paddingBottom: 12,
+  },
+  emojiInputWrap: {
+    height: 50,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  emojiInput: {
+    flex: 1,
+    height: "100%",
+    fontSize: 15,
+  },
+  clearCircle: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  emojiRail: {
+    paddingTop: 4,
+    gap: 8,
+  },
+  emojiChip: {
+    width: 42,
+    height: 42,
+    borderRadius: 13,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  emojiChipText: {
+    fontSize: 19,
+  },
+  visibilityCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 14,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  visibilityIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  visibilityContent: {
+    flex: 1,
+    minWidth: 0,
+    marginLeft: 12,
+    marginRight: 10,
+  },
+  visibilityTitle: {
+    fontSize: 14.5,
+    fontWeight: "600",
+  },
+  visibilityDesc: {
+    marginTop: 2,
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  switchTrack: {
+    width: 48,
+    height: 28,
+    borderRadius: 14,
+    padding: 3,
+    justifyContent: "center",
+  },
+  switchThumb: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+  },
+  dangerCard: {
+    padding: 14,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    gap: 12,
+  },
+  dangerDesc: {
+    fontSize: 12.5,
+    lineHeight: 18,
+  },
   deleteButton: {
-    height: 52,
+    height: 46,
+    borderRadius: 13,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
-    marginTop: 14,
-    borderWidth: 1,
-    borderColor: "#fecaca",
-    borderRadius: 14,
-    backgroundColor: "#fef2f2",
   },
-
-  disabledDeleteButton: {
-    opacity: 0.6,
-  },
-
   deleteButtonText: {
     fontSize: 14,
     fontWeight: "700",
-    color: "#dc2626",
   },
-
+  footerBar: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  saveButton: {
+    height: 52,
+    borderRadius: 15,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  btnInner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  saveButtonText: {
+    fontSize: 15,
+    fontWeight: "700",
+  },
   center: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 30,
+    paddingHorizontal: 32,
   },
-
   loadingText: {
     marginTop: 12,
-    fontSize: 14,
-    color: "#71717a",
+    fontSize: 13,
+    fontWeight: "500",
   },
-
-  errorTitle: {
-    fontSize: 18,
-    fontWeight: "700",
-    textAlign: "center",
-    color: "#18181b",
-  },
-
-  errorText: {
-    marginTop: 8,
-    fontSize: 14,
-    lineHeight: 20,
-    textAlign: "center",
-    color: "#71717a",
-  },
-
-  backButton: {
-    height: 46,
+  stateIconCircle: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: "center",
     justifyContent: "center",
-    marginTop: 20,
-    paddingHorizontal: 20,
-    borderRadius: 13,
-    backgroundColor: "#18181b",
+    marginBottom: 14,
   },
-
-  backButtonText: {
+  stateTitle: {
+    fontSize: 17.5,
+    fontWeight: "700",
+    letterSpacing: -0.3,
+    textAlign: "center",
+  },
+  stateSubtitle: {
+    marginTop: 6,
+    fontSize: 13.5,
+    lineHeight: 20,
+    textAlign: "center",
+  },
+  stateActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    marginTop: 20,
+  },
+  primaryPill: {
+    height: 44,
+    paddingHorizontal: 18,
+    borderRadius: 999,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+  primaryPillText: {
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  secondaryPill: {
+    height: 44,
+    paddingHorizontal: 18,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  secondaryPillText: {
     fontSize: 14,
     fontWeight: "600",
-    color: "#ffffff",
   },
 });

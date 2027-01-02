@@ -6,11 +6,17 @@ export const userApi = {
     return response.data;
   },
 
+  searchUsers: async (q: string, limit = 15) => {
+    const response = await api.get("/users/search", {
+      params: { q, limit },
+    });
+    return response.data;
+  },
+
   checkUsername: async (username: string) => {
     const response = await api.get("/auth/check-username", {
       params: { username },
     });
-
     return response.data;
   },
 
@@ -35,7 +41,7 @@ export const userApi = {
       type: file.type,
     } as any);
 
-    const response = await api.patch("/users/me/avatar", formData, {
+    const response = await api.post("/users/me/avatar", formData, {
       headers: {
         "Content-Type": "multipart/form-data",
       },

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "36515735715",
+    "project_id": "locallens-19b0b",
+    "storage_bucket": "locallens-19b0b.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:36515735715:android:0ef9d03b8b6d0b6f2d3716",
+        "android_client_info": {
+          "package_name": "com.locallens.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDBa-eGbdIpUqm-VrM4h6w79O9HD8D8OEI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

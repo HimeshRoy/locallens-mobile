@@ -1,9 +1,12 @@
+import { useRouter } from "expo-router";
 import {
+  MessageSquarePlus,
   MoreVertical,
   Pencil,
   Star,
   Trash2,
 } from "lucide-react-native";
+import { useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -12,15 +15,21 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
-import { useRef, useState } from "react";
 
-import { usePlaceReviews } from "../../hooks/usePlaceReviews";
-import { useDeleteReview } from "../../hooks/useDeleteReview";
-import { useAuthStore } from "../../store/auth.store";
-import type { Review } from "../../api/reviews.api";
+import type { Review } from "@/api/reviews.api";
+import { useAppTheme } from "@/hooks/use-theme";
+import { useDeleteReview } from "@/hooks/useDeleteReview";
+import { usePlaceReviews } from "@/hooks/usePlaceReviews";
+import { useAuthStore } from "@/store/auth.store";
 import EditReviewForm from "./EditReviewForm";
+import ReviewForm from "./ReviewForm";
+
+const BRAND_BLUE = "#1D4ED8";
+const STAR_YELLOW = "#F59E0B";
+const MENU_WIDTH = 144;
 
 interface PlaceReviewsProps {
   placeId: string;
@@ -29,11 +38,10 @@ interface PlaceReviewsProps {
 interface MenuPosition {
   x: number;
   y: number;
-  width: number;
-  height: number;
 }
 
-const formatDate = (date: string) => {
+const formatDate = (date?: string) => {
+  if (!date) return "";
   return new Date(date).toLocaleDateString("en-IN", {
     day: "numeric",
     month: "short",
@@ -41,85 +49,103 @@ const formatDate = (date: string) => {
   });
 };
 
-export default function PlaceReviews({
-  placeId,
-}: PlaceReviewsProps) {
+const getInitials = (fullName?: string, username?: string) => {
+  const source = (fullName || username || "").trim();
+  if (!source) return "U";
+  const parts = source.split(/\s+/);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  return source.slice(0, 2).toUpperCase();
+};
+
+export default function PlaceReviews({ placeId }: PlaceReviewsProps) {
+  const router = useRouter();
+  const { width: screenWidth } = useWindowDimensions();
+  const { colors, isDark } = useAppTheme();
+
   const { user } = useAuthStore();
-
-  const {
-    data,
-    isLoading,
-    isError,
-  } = usePlaceReviews(placeId);
-
+  const { data, isLoading, isError } = usePlaceReviews(placeId);
   const deleteReview = useDeleteReview();
 
-  const [openMenu, setOpenMenu] = useState<string | null>(null);
-  const [editingReview, setEditingReview] =
-    useState<Review | null>(null);
+  const [showWriteForm, setShowWriteForm] = useState(false);
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [editingReview, setEditingReview] = useState<Review | null>(null);
+  const [menuPosition, setMenuPosition] = useState<MenuPosition | null>(null);
 
-  const [menuPosition, setMenuPosition] =
-    useState<MenuPosition | null>(null);
+  const menuButtonRefs = useRef<Record<string, View | null>>({});
 
-  const menuButtonRefs = useRef<
-    Record<string, View | null>
-  >({});
+  const accentBg = isDark ? "#FFFFFF" : BRAND_BLUE;
+  const accentFg = isDark ? "#0A0A0A" : "#FFFFFF";
+  const yellowTint = isDark
+    ? "rgba(245, 158, 11, 0.16)"
+    : "rgba(245, 158, 11, 0.12)";
 
   const response = data?.data;
+  const reviews: Review[] = Array.isArray(response?.reviews)
+    ? response.reviews
+    : [];
 
-  const reviews: Review[] =
-    response?.reviews ?? [];
+  const parsedAvg = Number(response?.averageRating ?? 0);
+  const averageRating = Number.isFinite(parsedAvg) ? parsedAvg : 0;
+  const totalReviews = Number(response?.totalReviews ?? reviews.length) || 0;
 
-  const averageRating = Number(
-    response?.averageRating ?? 0,
+  const myReview = useMemo(
+    () =>
+      user?.id
+        ? reviews.find((review) => review?.user?.id === user.id)
+        : undefined,
+    [reviews, user?.id],
   );
 
-  const totalReviews =
-    response?.totalReviews ?? 0;
+  const distribution = useMemo(() => {
+    const counts = [0, 0, 0, 0, 0];
+    reviews.forEach((rev) => {
+      const idx = Math.min(5, Math.max(1, Math.round(rev.rating ?? 0))) - 1;
+      counts[idx] += 1;
+    });
+    return [5, 4, 3, 2, 1].map((star) => ({
+      star,
+      count: counts[star - 1],
+      percent:
+        reviews.length > 0
+          ? Math.round((counts[star - 1] / reviews.length) * 100)
+          : 0,
+    }));
+  }, [reviews]);
 
   const closeMenu = () => {
-    setOpenMenu(null);
+    setOpenMenuId(null);
     setMenuPosition(null);
   };
 
   const openReviewMenu = (reviewId: string) => {
-    const button =
-      menuButtonRefs.current[reviewId];
+    const button = menuButtonRefs.current[reviewId];
+    if (!button) return;
 
-    if (!button) {
-      return;
-    }
+    button.measureInWindow((x, y, width, height) => {
+      let left = x + width - MENU_WIDTH;
+      if (left < 12) left = 12;
+      if (left + MENU_WIDTH > screenWidth - 12) {
+        left = screenWidth - MENU_WIDTH - 12;
+      }
 
-    button.measureInWindow(
-      (x, y, width, height) => {
-        setMenuPosition({
-          x,
-          y,
-          width,
-          height,
-        });
-
-        setOpenMenu(reviewId);
-      },
-    );
+      setMenuPosition({ x: left, y: y + height + 6 });
+      setOpenMenuId(reviewId);
+    });
   };
 
   const handleDelete = (reviewId: string) => {
+    closeMenu();
     Alert.alert(
       "Delete Review",
-      "Are you sure you want to delete this review?",
+      "Are you sure you want to delete your review?",
       [
-        {
-          text: "Cancel",
-          style: "cancel",
-        },
+        { text: "Cancel", style: "cancel" },
         {
           text: "Delete",
           style: "destructive",
-          onPress: () => {
-            deleteReview.mutate(reviewId);
-            closeMenu();
-          },
+          onPress: () => deleteReview.mutate(reviewId),
         },
       ],
     );
@@ -127,13 +153,9 @@ export default function PlaceReviews({
 
   if (isLoading) {
     return (
-      <View style={styles.stateContainer}>
-        <ActivityIndicator
-          size="small"
-          color="#2563eb"
-        />
-
-        <Text style={styles.stateText}>
+      <View style={styles.stateBox}>
+        <ActivityIndicator size="small" color={accentBg} />
+        <Text style={[styles.stateText, { color: colors.textMuted }]}>
           Loading reviews...
         </Text>
       </View>
@@ -142,9 +164,9 @@ export default function PlaceReviews({
 
   if (isError) {
     return (
-      <View style={styles.stateContainer}>
-        <Text style={styles.stateText}>
-          Unable to load reviews.
+      <View style={styles.stateBox}>
+        <Text style={[styles.stateText, { color: colors.textMuted }]}>
+          Unable to load reviews right now.
         </Text>
       </View>
     );
@@ -153,196 +175,269 @@ export default function PlaceReviews({
   return (
     <>
       <View style={styles.container}>
-        <View style={styles.summary}>
-          <View style={styles.summaryRating}>
-            <Text style={styles.averageRating}>
-              {averageRating.toFixed(1)}
+        {/* Rating Breakdown Summary */}
+        <View
+          style={[
+            styles.summaryCard,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.border,
+            },
+          ]}
+        >
+          <View style={styles.summaryLeft}>
+            <Text style={[styles.avgScore, { color: colors.text }]}>
+              {averageRating > 0 ? averageRating.toFixed(1) : "0.0"}
             </Text>
-
-            <View>
-              <View style={styles.summaryStars}>
-                {Array.from({
-                  length: 5,
-                }).map((_, index) => (
+            <View style={styles.starsRow}>
+              {[1, 2, 3, 4, 5].map((star) => {
+                const filled = star <= Math.round(averageRating);
+                return (
                   <Star
-                    key={index}
-                    size={15}
-                    strokeWidth={1.7}
-                    color={
-                      index <
-                      Math.round(
-                        averageRating,
-                      )
-                        ? "#f59e0b"
-                        : "#d4d4d8"
-                    }
-                    fill={
-                      index <
-                      Math.round(
-                        averageRating,
-                      )
-                        ? "#f59e0b"
-                        : "transparent"
-                    }
+                    key={star}
+                    size={14}
+                    strokeWidth={1.8}
+                    color={filled ? STAR_YELLOW : colors.iconMuted}
+                    fill={filled ? STAR_YELLOW : "transparent"}
                   />
-                ))}
-              </View>
-
-              <Text style={styles.totalReviews}>
-                {totalReviews}{" "}
-                {totalReviews === 1
-                  ? "review"
-                  : "reviews"}
-              </Text>
+                );
+              })}
             </View>
+            <Text style={[styles.totalText, { color: colors.textMuted }]}>
+              {totalReviews} {totalReviews === 1 ? "review" : "reviews"}
+            </Text>
+          </View>
+
+          <View
+            style={[styles.summaryDivider, { backgroundColor: colors.border }]}
+          />
+
+          <View style={styles.barsWrap}>
+            {distribution.map((row) => (
+              <View key={row.star} style={styles.barRow}>
+                <Text style={[styles.barStar, { color: colors.textMuted }]}>
+                  {row.star}
+                </Text>
+                <View
+                  style={[
+                    styles.barTrack,
+                    { backgroundColor: colors.background },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.barFill,
+                      {
+                        width: `${row.percent}%`,
+                        backgroundColor: STAR_YELLOW,
+                      },
+                    ]}
+                  />
+                </View>
+              </View>
+            ))}
           </View>
         </View>
 
-        {reviews.length === 0 ? (
-          <View style={styles.emptyContainer}>
-            <Star
-              size={28}
-              color="#a1a1aa"
-              strokeWidth={1.5}
+        {/* Write Review Trigger / Form */}
+        {!myReview ? (
+          showWriteForm ? (
+            <ReviewForm
+              placeId={placeId}
+              onSuccess={() => setShowWriteForm(false)}
+              onCancel={() => setShowWriteForm(false)}
             />
+          ) : (
+            <Pressable
+              onPress={() => setShowWriteForm(true)}
+              style={({ pressed }) => [
+                styles.writeTrigger,
+                {
+                  backgroundColor: accentBg,
+                  opacity: pressed ? 0.85 : 1,
+                },
+              ]}
+            >
+              <MessageSquarePlus size={17} strokeWidth={2.1} color={accentFg} />
+              <Text style={[styles.writeTriggerText, { color: accentFg }]}>
+                Write a Review
+              </Text>
+            </Pressable>
+          )
+        ) : null}
 
-            <Text style={styles.emptyTitle}>
+        {/* Inline Edit Review Form */}
+        {editingReview ? (
+          <EditReviewForm
+            review={editingReview}
+            onCancel={() => setEditingReview(null)}
+            onSuccess={() => setEditingReview(null)}
+          />
+        ) : null}
+
+        {/* Reviews List */}
+        {reviews.length === 0 ? (
+          <View
+            style={[
+              styles.emptyBox,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            <View
+              style={[styles.emptyIconCircle, { backgroundColor: yellowTint }]}
+            >
+              <Star
+                size={22}
+                strokeWidth={1.8}
+                color={STAR_YELLOW}
+                fill={STAR_YELLOW}
+              />
+            </View>
+            <Text style={[styles.emptyTitle, { color: colors.text }]}>
               No reviews yet
             </Text>
-
-            <Text style={styles.emptyText}>
-              Be the first to review this place.
+            <Text style={[styles.emptySubtitle, { color: colors.textMuted }]}>
+              Be the first to share your thoughts about this place.
             </Text>
           </View>
         ) : (
-          <View style={styles.reviewList}>
-            {editingReview && (
-              <EditReviewForm
-                review={editingReview}
-                onCancel={() =>
-                  setEditingReview(null)
-                }
-                onSuccess={() =>
-                  setEditingReview(null)
-                }
-              />
-            )}
-
+          <View style={styles.list}>
             {reviews.map((review) => {
-              const isOwner =
-                user?.id === review.user.id;
+              const isOwner = Boolean(user?.id && review?.user?.id === user.id);
 
               return (
                 <View
                   key={review.id}
-                  style={styles.reviewCard}
+                  style={[
+                    styles.reviewCard,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: colors.border,
+                    },
+                  ]}
                 >
                   <View style={styles.reviewHeader}>
-                    <View style={styles.userInfo}>
-                      <View style={styles.avatar}>
-                        {review.user.avatar ? (
-                          <Image
-                            source={{
-                              uri: review.user.avatar,
-                            }}
-                            style={
-                              styles.avatarImage
-                            }
-                          />
-                        ) : (
+                    <Pressable
+                      onPress={() => {
+                        if (review.user?.username) {
+                          router.push(`/users/${review.user.username}` as any);
+                        }
+                      }}
+                      style={styles.authorRow}
+                    >
+                      {review.user?.avatar ? (
+                        <Image
+                          source={{ uri: review.user.avatar }}
+                          style={[
+                            styles.avatar,
+                            {
+                              backgroundColor: colors.background,
+                              borderColor: colors.border,
+                            },
+                          ]}
+                        />
+                      ) : (
+                        <View
+                          style={[
+                            styles.avatarFallback,
+                            {
+                              backgroundColor: colors.background,
+                              borderColor: colors.border,
+                            },
+                          ]}
+                        >
                           <Text
-                            style={
-                              styles.avatarText
-                            }
+                            style={[
+                              styles.avatarInitials,
+                              { color: colors.text },
+                            ]}
                           >
-                            {review.user.fullName
-                              ?.charAt(0)
-                              .toUpperCase()}
+                            {getInitials(
+                              review.user?.fullName,
+                              review.user?.username,
+                            )}
                           </Text>
-                        )}
-                      </View>
+                        </View>
+                      )}
 
-                      <View
-                        style={styles.userDetails}
-                      >
+                      <View style={styles.authorInfo}>
                         <Text
-                          style={
-                            styles.fullName
-                          }
                           numberOfLines={1}
+                          style={[styles.fullName, { color: colors.text }]}
                         >
-                          {review.user.fullName}
+                          {review.user?.fullName || "LocalLens User"}
                         </Text>
-
                         <Text
-                          style={
-                            styles.username
-                          }
+                          numberOfLines={1}
+                          style={[styles.metaRow, { color: colors.textMuted }]}
                         >
-                          @{review.user.username}
+                          {review.user?.username
+                            ? `@${review.user.username} · `
+                            : ""}
+                          {formatDate(review.createdAt)}
                         </Text>
                       </View>
-                    </View>
+                    </Pressable>
 
-                    {isOwner && (
-                      <View>
+                    <View style={styles.headerRight}>
+                      <View
+                        style={[
+                          styles.scoreChip,
+                          { backgroundColor: yellowTint },
+                        ]}
+                      >
+                        <Star
+                          size={11}
+                          strokeWidth={2}
+                          color={STAR_YELLOW}
+                          fill={STAR_YELLOW}
+                        />
+                        <Text
+                          style={[styles.scoreChipText, { color: STAR_YELLOW }]}
+                        >
+                          {review.rating}
+                        </Text>
+                      </View>
+
+                      {isOwner ? (
                         <View
                           ref={(ref) => {
-                            menuButtonRefs.current[
-                              review.id
-                            ] = ref;
+                            menuButtonRefs.current[review.id] = ref;
                           }}
                         >
                           <Pressable
-                            onPress={() => {
-                              if (
-                                openMenu ===
-                                review.id
-                              ) {
-                                closeMenu();
-                              } else {
-                                openReviewMenu(
-                                  review.id,
-                                );
-                              }
-                            }}
-                            style={
-                              styles.menuButton
+                            onPress={() =>
+                              openMenuId === review.id
+                                ? closeMenu()
+                                : openReviewMenu(review.id)
                             }
+                            hitSlop={8}
+                            style={styles.menuBtn}
                           >
                             <MoreVertical
-                              size={19}
-                              color="#71717a"
-                              strokeWidth={1.8}
+                              size={17}
+                              strokeWidth={2}
+                              color={colors.iconMuted}
                             />
                           </Pressable>
                         </View>
-                      </View>
-                    )}
+                      ) : null}
+                    </View>
                   </View>
 
-                  <View style={styles.ratingRow}>
-                    {Array.from({
-                      length: 5,
-                    }).map((_, index) => {
-                      const filled =
-                        index < review.rating;
-
+                  <View style={styles.reviewStarsRow}>
+                    {[1, 2, 3, 4, 5].map((star) => {
+                      const filled = star <= review.rating;
                       return (
                         <Star
-                          key={index}
-                          size={15}
-                          color={
-                            filled
-                              ? "#f59e0b"
-                              : "#d4d4d8"
-                          }
-                          fill={
-                            filled
-                              ? "#f59e0b"
-                              : "transparent"
-                          }
-                          strokeWidth={1.7}
+                          key={star}
+                          size={13}
+                          strokeWidth={1.8}
+                          color={filled ? STAR_YELLOW : colors.iconMuted}
+                          fill={filled ? STAR_YELLOW : "transparent"}
                         />
                       );
                     })}
@@ -350,17 +445,11 @@ export default function PlaceReviews({
 
                   {review.comment ? (
                     <Text
-                      style={styles.comment}
+                      style={[styles.comment, { color: colors.textSecondary }]}
                     >
                       {review.comment}
                     </Text>
                   ) : null}
-
-                  <Text style={styles.date}>
-                    {formatDate(
-                      review.createdAt,
-                    )}
-                  </Text>
                 </View>
               );
             })}
@@ -369,86 +458,59 @@ export default function PlaceReviews({
       </View>
 
       <Modal
-        visible={openMenu !== null}
+        visible={openMenuId !== null}
         transparent
         animationType="fade"
         onRequestClose={closeMenu}
       >
-        <View style={styles.modalContainer}>
-          <Pressable
-            style={styles.modalBackdrop}
-            onPress={closeMenu}
-          />
+        <View style={styles.modalRoot}>
+          <Pressable style={styles.modalBackdrop} onPress={closeMenu} />
 
-          {menuPosition && openMenu && (
+          {menuPosition && openMenuId ? (
             <View
               style={[
                 styles.menu,
                 {
-                  top:
-                    menuPosition.y +
-                    menuPosition.height +
-                    4,
-                  left:
-                    menuPosition.x +
-                    menuPosition.width -
-                    130,
+                  top: menuPosition.y,
+                  left: menuPosition.x,
+                  backgroundColor: isDark
+                    ? colors.surface
+                    : colors.surfaceElevated,
+                  borderColor: colors.border,
                 },
               ]}
             >
               <Pressable
-                style={styles.menuItem}
+                style={({ pressed }) => [
+                  styles.menuItem,
+                  pressed && { backgroundColor: colors.surfacePressed },
+                ]}
                 onPress={() => {
-                  const review =
-                    reviews.find(
-                      (item) =>
-                        item.id ===
-                        openMenu,
-                    );
-
-                  if (review) {
-                    setEditingReview(
-                      review,
-                    );
-                  }
-
+                  const found = reviews.find((item) => item.id === openMenuId);
+                  if (found) setEditingReview(found);
                   closeMenu();
                 }}
               >
-                <Pencil
-                  size={16}
-                  color="#18181b"
-                />
-
-                <Text
-                  style={styles.menuText}
-                >
-                  Edit
+                <Pencil size={15} strokeWidth={2} color={colors.icon} />
+                <Text style={[styles.menuText, { color: colors.text }]}>
+                  Edit Review
                 </Text>
               </Pressable>
 
               <Pressable
-                style={styles.menuItem}
-                onPress={() =>
-                  handleDelete(openMenu)
-                }
+                style={({ pressed }) => [
+                  styles.menuItem,
+                  pressed && { backgroundColor: colors.surfacePressed },
+                ]}
+                onPress={() => handleDelete(openMenuId)}
               >
-                <Trash2
-                  size={16}
-                  color="#dc2626"
-                />
-
-                <Text
-                  style={[
-                    styles.menuText,
-                    styles.deleteText,
-                  ]}
-                >
+                <Trash2 size={15} strokeWidth={2} color={colors.danger} />
+                <Text style={[styles.menuText, { color: colors.danger }]}>
                   Delete
                 </Text>
               </Pressable>
             </View>
-          )}
+          ) : null}
         </View>
       </Modal>
     </>
@@ -457,209 +519,226 @@ export default function PlaceReviews({
 
 const styles = StyleSheet.create({
   container: {
-    width: "100%",
+    gap: 14,
   },
-
-  summary: {
-    paddingVertical: 14,
-    paddingHorizontal: 15,
-    borderRadius: 16,
-    backgroundColor: "#fafafa",
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
-  },
-
-  summaryRating: {
+  summaryCard: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
+    padding: 16,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    gap: 16,
   },
-
-  averageRating: {
-    fontSize: 28,
-    fontWeight: "700",
-    color: "#18181b",
+  summaryLeft: {
+    alignItems: "center",
+    minWidth: 78,
   },
-
-  summaryStars: {
+  avgScore: {
+    fontSize: 30,
+    fontWeight: "800",
+    letterSpacing: -0.8,
+    fontVariant: ["tabular-nums"],
+  },
+  starsRow: {
     flexDirection: "row",
     gap: 2,
-  },
-
-  totalReviews: {
-    marginTop: 3,
-    fontSize: 12,
-    color: "#71717a",
-  },
-
-  reviewList: {
-    marginTop: 14,
-    gap: 12,
-  },
-
-  reviewCard: {
-    padding: 15,
-    borderRadius: 17,
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
-    backgroundColor: "#ffffff",
-  },
-
-  reviewHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-
-  userInfo: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-  },
-
-  avatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: "center",
-    justifyContent: "center",
-    overflow: "hidden",
-    backgroundColor: "#e4e4e7",
-  },
-
-  avatarImage: {
-    width: "100%",
-    height: "100%",
-  },
-
-  avatarText: {
-    fontSize: 15,
-    fontWeight: "700",
-    color: "#52525b",
-  },
-
-  userDetails: {
-    flex: 1,
-    marginLeft: 10,
-  },
-
-  fullName: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: "#18181b",
-  },
-
-  username: {
-    marginTop: 2,
-    fontSize: 12,
-    color: "#71717a",
-  },
-
-  menuButton: {
-    width: 34,
-    height: 34,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 10,
-  },
-
-  ratingRow: {
-    flexDirection: "row",
-    gap: 3,
-    marginTop: 12,
-  },
-
-  comment: {
-    marginTop: 10,
-    fontSize: 14,
-    lineHeight: 21,
-    color: "#3f3f46",
-  },
-
-  date: {
-    marginTop: 10,
-    fontSize: 11,
-    color: "#a1a1aa",
-  },
-
-  emptyContainer: {
-    minHeight: 150,
-    marginTop: 14,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 20,
-    borderRadius: 17,
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
-    backgroundColor: "#fafafa",
-  },
-
-  emptyTitle: {
-    marginTop: 10,
-    fontSize: 15,
-    fontWeight: "700",
-    color: "#18181b",
-  },
-
-  emptyText: {
     marginTop: 4,
-    fontSize: 13,
-    textAlign: "center",
-    color: "#71717a",
   },
-
-  stateContainer: {
-    minHeight: 120,
+  totalText: {
+    marginTop: 5,
+    fontSize: 11.5,
+    fontWeight: "500",
+  },
+  summaryDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 66,
+  },
+  barsWrap: {
+    flex: 1,
+    gap: 5,
+  },
+  barRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  barStar: {
+    width: 10,
+    fontSize: 11,
+    fontWeight: "600",
+    textAlign: "right",
+    fontVariant: ["tabular-nums"],
+  },
+  barTrack: {
+    flex: 1,
+    height: 6,
+    borderRadius: 3,
+    overflow: "hidden",
+  },
+  barFill: {
+    height: "100%",
+    borderRadius: 3,
+  },
+  writeTrigger: {
+    height: 48,
+    borderRadius: 14,
+    flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
   },
-
+  writeTriggerText: {
+    fontSize: 14.5,
+    fontWeight: "700",
+  },
+  list: {
+    gap: 10,
+  },
+  reviewCard: {
+    padding: 15,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    gap: 10,
+  },
+  reviewHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  authorRow: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    minWidth: 0,
+  },
+  avatar: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  avatarFallback: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  avatarInitials: {
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  authorInfo: {
+    flex: 1,
+    minWidth: 0,
+  },
+  fullName: {
+    fontSize: 14,
+    fontWeight: "700",
+    letterSpacing: -0.15,
+  },
+  metaRow: {
+    marginTop: 2,
+    fontSize: 11.5,
+  },
+  headerRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  scoreChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  scoreChipText: {
+    fontSize: 12,
+    fontWeight: "800",
+  },
+  menuBtn: {
+    width: 30,
+    height: 30,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  reviewStarsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+  },
+  comment: {
+    fontSize: 14,
+    lineHeight: 21,
+  },
+  emptyBox: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 24,
+    paddingVertical: 30,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    gap: 6,
+  },
+  emptyIconCircle: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 4,
+  },
+  emptyTitle: {
+    fontSize: 15,
+    fontWeight: "700",
+  },
+  emptySubtitle: {
+    fontSize: 13,
+    textAlign: "center",
+    lineHeight: 19,
+  },
+  stateBox: {
+    minHeight: 110,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
   stateText: {
     fontSize: 13,
-    color: "#71717a",
   },
-
-  modalContainer: {
+  modalRoot: {
     flex: 1,
   },
-
   modalBackdrop: {
-  ...StyleSheet.absoluteFill,
-},
+    ...StyleSheet.absoluteFill,
+    backgroundColor: "rgba(0, 0, 0, 0.18)",
+  },
   menu: {
     position: "absolute",
-    width: 130,
-    paddingVertical: 5,
-    borderRadius: 12,
-    backgroundColor: "#ffffff",
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
+    width: MENU_WIDTH,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: "hidden",
     shadowColor: "#000000",
-    shadowOffset: {
-      width: 0,
-      height: 4,
-    },
-    shadowOpacity: 0.12,
-    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.18,
+    shadowRadius: 12,
     elevation: 8,
   },
-
   menuItem: {
     flexDirection: "row",
     alignItems: "center",
     gap: 9,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingHorizontal: 13,
+    paddingVertical: 12,
   },
-
   menuText: {
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: "600",
-    color: "#18181b",
-  },
-
-  deleteText: {
-    color: "#dc2626",
   },
 });

@@ -1,50 +1,78 @@
 import {
-  ActivityIndicator,
-  Alert,
-  Image,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  ToastAndroid,
-  View,
-} from "react-native";
-import { useEffect, useMemo, useRef, useState } from "react";
-import * as ImagePicker from "expo-image-picker";
-import * as Location from "expo-location";
-import {
   Camera,
-  Map,
+  Map as MapLibreMap,
   Marker,
   type CameraRef,
 } from "@maplibre/maplibre-react-native";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import * as ImagePicker from "expo-image-picker";
+import * as Location from "expo-location";
+import { useRouter } from "expo-router";
 import {
+  ArrowLeft,
+  ArrowRight,
+  Camera as CameraIcon,
   Check,
+  CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
+  Compass,
   ImagePlus,
   LocateFixed,
   MapPin,
   Pencil,
+  RotateCcw,
   Search,
-  Save,
+  Send,
+  Sparkles,
+  Star,
   Trash2,
   X,
 } from "lucide-react-native";
-import { useQuery } from "@tanstack/react-query";
-import { useRouter } from "expo-router";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  Animated,
+  Easing,
+  Image,
+  Keyboard,
+  KeyboardAvoidingView,
+  LayoutChangeEvent,
+  Modal,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
+  Platform,
+  Pressable,
+  ScrollView,
+  type StyleProp,
+  StyleSheet,
+  Text,
+  TextInput,
+  ToastAndroid,
+  useWindowDimensions,
+  View,
+  type ViewStyle,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { categoriesApi } from "../../api/categories.api";
-import { locationApi } from "../../api/location.api";
-import { placesApi } from "../../api/places.api";
-import { placeImageApi } from "../../api/place-image.api";
+import { categoriesApi } from "@/api/categories.api";
+import { locationApi } from "@/api/location.api";
+import { placeImageApi } from "@/api/place-image.api";
+import { placesApi } from "@/api/places.api";
+import { useAppTheme } from "@/hooks/use-theme";
+
+const BRAND_BLUE = "#1D4ED8";
+const STAR_YELLOW = "#F59E0B";
+const MAX_IMAGES = 10;
+const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
 
 type Step = 1 | 2 | 3 | 4;
+type PublishStage = "idle" | "creating" | "uploading" | "success";
 type Category = { id: string; name: string; slug?: string };
-type NewImage = { uri: string; name: string; type: string };
+type NewImage = { id: string; uri: string; name: string; type: string };
 type SelectedLocation = {
   displayName: string;
   city: string;
@@ -54,149 +82,376 @@ type SelectedLocation = {
   longitude: number;
 };
 
-const steps = ["Basic Information", "Location", "Photos", "Review & Publish"];
-const MAX_IMAGES = 10;
-const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
+const STEPS: {
+  number: Step;
+  short: string;
+  title: string;
+  subtitle: string;
+}[] = [
+  {
+    number: 1,
+    short: "Details",
+    title: "Tell its story",
+    subtitle: "Add a name, pick the best category, and share what stands out.",
+  },
+  {
+    number: 2,
+    short: "Location",
+    title: "Pin on the map",
+    subtitle: "Detect via GPS, search an address, or drop an exact pin.",
+  },
+  {
+    number: 3,
+    short: "Photos",
+    title: "Curate photos",
+    subtitle: "Reorder shots or pick your cover—first photo leads the feed.",
+  },
+  {
+    number: 4,
+    short: "Publish",
+    title: "Preview & publish",
+    subtitle: "Swipe your live card preview before sharing with LocalLens.",
+  },
+];
 
-function PhotoCarousel({
-  images,
-  index,
-  onIndexChange,
-  onRemove,
+const PRICE_OPTIONS = [
+  { value: "BUDGET", label: "Budget", symbol: "₹" },
+  { value: "MODERATE", label: "Moderate", symbol: "₹₹" },
+  { value: "EXPENSIVE", label: "Expensive", symbol: "₹₹₹" },
+  { value: "LUXURY", label: "Luxury", symbol: "₹₹₹₹" },
+] as const;
+
+const VIBE_CHIPS = [
+  "Hidden gem",
+  "Best at sunset",
+  "Great for photos",
+  "Quiet spot",
+  "Family friendly",
+  "Parking available",
+];
+
+const showFeedback = (message: string) => {
+  if (Platform.OS === "android") {
+    ToastAndroid.show(message, ToastAndroid.SHORT);
+  }
+};
+
+function ScalePressable({
+  onPress,
+  disabled,
+  style,
+  children,
+  scaleTo = 0.97,
+  accessibilityLabel,
 }: {
-  images: { id: string; uri: string }[];
-  index: number;
-  onIndexChange: (index: number) => void;
-  onRemove: (index: number) => void;
+  onPress?: () => void;
+  disabled?: boolean;
+  style?: StyleProp<ViewStyle>;
+  children: ReactNode;
+  scaleTo?: number;
+  accessibilityLabel?: string;
 }) {
-  if (!images.length) return null;
+  const scale = useRef(new Animated.Value(1)).current;
 
-  const previous = () =>
-    onIndexChange(index === 0 ? images.length - 1 : index - 1);
-  const next = () => onIndexChange(index === images.length - 1 ? 0 : index + 1);
+  const animateTo = (toValue: number) => {
+    Animated.timing(scale, {
+      toValue,
+      duration: 100,
+      easing: Easing.out(Easing.quad),
+      useNativeDriver: true,
+    }).start();
+  };
 
   return (
-    <View style={styles.carouselContainer}>
-      <View style={styles.carouselImageWrapper}>
-        <Image
-          source={{ uri: images[index].uri }}
-          style={styles.carouselImage}
-          resizeMode="cover"
-        />
-        {images.length > 1 && (
-          <>
-            <Pressable
-              style={[styles.carouselArrow, styles.carouselArrowLeft]}
-              onPress={previous}
-            >
-              <ChevronLeft size={22} color="#ffffff" />
-            </Pressable>
-            <Pressable
-              style={[styles.carouselArrow, styles.carouselArrowRight]}
-              onPress={next}
-            >
-              <ChevronRight size={22} color="#ffffff" />
-            </Pressable>
-          </>
-        )}
-        <View style={styles.carouselCounter}>
-          <Text style={styles.carouselCounterText}>
-            {index + 1} / {images.length}
-          </Text>
-        </View>
-        <Pressable
-          style={styles.removePhotoButton}
-          onPress={() => onRemove(index)}
-        >
-          <Trash2 size={18} color="#ffffff" />
-        </Pressable>
-      </View>
-      {images.length > 1 && (
-        <View style={styles.carouselDots}>
-          {images.map((image, i) => (
-            <Pressable
-              key={image.id}
-              onPress={() => onIndexChange(i)}
-              style={[
-                styles.carouselDot,
-                i === index && styles.carouselDotActive,
-              ]}
-            />
-          ))}
-        </View>
-      )}
-    </View>
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityLabel={accessibilityLabel}
+      onPressIn={() => !disabled && animateTo(scaleTo)}
+      onPressOut={() => animateTo(1)}
+    >
+      <Animated.View style={[style, { transform: [{ scale }] }]}>
+        {children}
+      </Animated.View>
+    </Pressable>
   );
 }
 
 export default function AddPlaceScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const { width: windowWidth } = useWindowDimensions();
+  const { colors, isDark } = useAppTheme();
+  const queryClient = useQueryClient();
+
+  const scrollRef = useRef<ScrollView>(null);
+  const photoScrollRef = useRef<ScrollView>(null);
+  const mapCameraRef = useRef<CameraRef>(null);
+  const miniMapCameraRef = useRef<CameraRef>(null);
+
   const [step, setStep] = useState<Step>(1);
+  const [focusedField, setFocusedField] = useState<string | null>(null);
+
+  // Smooth step & progress animations
+  const stepOpacity = useRef(new Animated.Value(1)).current;
+  const stepTranslateX = useRef(new Animated.Value(0)).current;
+  const progressAnim = useRef(new Animated.Value(1)).current;
+  const successScale = useRef(new Animated.Value(0.7)).current;
+
+  // Step 1
   const [placeName, setPlaceName] = useState("");
   const [categoryId, setCategoryId] = useState("");
   const [description, setDescription] = useState("");
   const [priceRange, setPriceRange] = useState("");
+
+  // Step 2
   const [selectedLocation, setSelectedLocation] =
     useState<SelectedLocation | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<any[]>([]);
   const [searchingLocation, setSearchingLocation] = useState(false);
+  const [detectingGps, setDetectingGps] = useState(false);
   const [manualMode, setManualMode] = useState(false);
-  const [mapVisible, setMapVisible] = useState(false);
 
+  // Full-screen Map Modal
+  const [mapVisible, setMapVisible] = useState(false);
   const [markerPosition, setMarkerPosition] = useState<[number, number] | null>(
     null,
   );
-
+  const [mapPreviewAddress, setMapPreviewAddress] = useState("");
+  const [reversingPin, setReversingPin] = useState(false);
   const [mapCenter, setMapCenter] = useState<[number, number]>([
     78.9629, 20.5937,
   ]);
-
   const [mapZoom, setMapZoom] = useState(4);
-
   const [mapSearchQuery, setMapSearchQuery] = useState("");
   const [mapSearching, setMapSearching] = useState(false);
-
+  const [showCoordInputs, setShowCoordInputs] = useState(false);
   const [latitudeInput, setLatitudeInput] = useState("");
   const [longitudeInput, setLongitudeInput] = useState("");
 
-  const mapCameraRef = useRef<CameraRef>(null);
+  // Step 3
   const [newImages, setNewImages] = useState<NewImage[]>([]);
   const [photoIndex, setPhotoIndex] = useState(0);
-  const [saving, setSaving] = useState(false);
-  const [uploadingImages, setUploadingImages] = useState(false);
+  const [carouselWidth, setCarouselWidth] = useState(windowWidth - 32);
+  const [showPhotoTips, setShowPhotoTips] = useState(false);
+
+  // Step 4 / Publish Celebration
+  const [previewPhotoIndex, setPreviewPhotoIndex] = useState(0);
+  const [previewCardWidth, setPreviewCardWidth] = useState(windowWidth - 32);
+  const [publishStage, setPublishStage] = useState<PublishStage>("idle");
+  const [publishedSlug, setPublishedSlug] = useState<string | null>(null);
+  const [publishedName, setPublishedName] = useState("");
+
+  const accentBg = isDark ? "#FFFFFF" : BRAND_BLUE;
+  const accentFg = isDark ? "#0A0A0A" : "#FFFFFF";
 
   const { data: categoriesData, isLoading: categoriesLoading } = useQuery({
     queryKey: ["categories"],
     queryFn: categoriesApi.getAll,
   });
 
-  const categories: Category[] = categoriesData?.data ?? categoriesData ?? [];
-  const selectedCategory = categories.find(
-    (category) => category.id === categoryId,
-  );
+  const categories: Category[] = Array.isArray(categoriesData?.data)
+    ? categoriesData.data
+    : Array.isArray(categoriesData)
+      ? categoriesData
+      : [];
+
+  const selectedCategory = categories.find((c) => c.id === categoryId);
+  const selectedPriceMeta = PRICE_OPTIONS.find((p) => p.value === priceRange);
 
   const canContinueStep1 =
     placeName.trim().length >= 3 &&
-    !!categoryId &&
+    Boolean(categoryId) &&
     description.trim().length >= 20;
 
-  const canContinueStep2 = !!selectedLocation;
+  const canContinueStep2 = Boolean(selectedLocation);
 
-  const combinedImages = useMemo(
-    () =>
-      newImages.map((image, index) => ({
-        id: `new-${index}-${image.uri}`,
-        uri: image.uri,
-      })),
-    [newImages],
+  const isDirty = Boolean(
+    placeName.trim() ||
+    categoryId ||
+    description.trim() ||
+    priceRange ||
+    selectedLocation ||
+    newImages.length > 0,
   );
 
+  // Live Listing Readiness Score (0 - 100)
+  const listingScore = useMemo(() => {
+    let score = 0;
+    if (placeName.trim().length >= 3) score += 20;
+    if (categoryId) score += 15;
+    if (description.trim().length >= 20) score += 20;
+    if (description.trim().length >= 60) score += 5;
+    if (priceRange) score += 10;
+    if (selectedLocation) score += 15;
+    if (newImages.length >= 1) score += 10;
+    if (newImages.length >= 3) score += 5;
+    return Math.min(100, score);
+  }, [
+    placeName,
+    categoryId,
+    description,
+    priceRange,
+    selectedLocation,
+    newImages.length,
+  ]);
+
+  const scoreLabel =
+    listingScore >= 90
+      ? "Featured Ready"
+      : listingScore >= 65
+        ? "Looking Great"
+        : listingScore >= 35
+          ? "Good Start"
+          : "Draft";
+
+  // Smoothly animate top progress fill when step changes
   useEffect(() => {
-    setPhotoIndex((current) =>
-      combinedImages.length ? Math.min(current, combinedImages.length - 1) : 0,
+    Animated.timing(progressAnim, {
+      toValue: step,
+      duration: 260,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    }).start();
+  }, [step, progressAnim]);
+
+  // Animate success badge pop
+  useEffect(() => {
+    if (publishStage === "success") {
+      successScale.setValue(0.65);
+      Animated.spring(successScale, {
+        toValue: 1,
+        stiffness: 280,
+        damping: 18,
+        useNativeDriver: true,
+      }).start();
+    }
+  }, [publishStage, successScale]);
+
+  // Keep mini-map preview synced with selectedLocation
+  useEffect(() => {
+    if (!selectedLocation || step !== 2) return;
+    const timer = setTimeout(() => {
+      miniMapCameraRef.current?.flyTo({
+        center: [selectedLocation.longitude, selectedLocation.latitude],
+        zoom: 15,
+        duration: 500,
+      });
+    }, 100);
+    return () => clearTimeout(timer);
+  }, [selectedLocation, step]);
+
+  // Live debounced address search on Step 2
+  useEffect(() => {
+    const query = searchQuery.trim();
+    if (query.length < 2) {
+      setSearchResults([]);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        setSearchingLocation(true);
+        const response = await locationApi.search(query);
+        if (cancelled) return;
+        const results =
+          response?.data?.items ?? response?.data ?? response?.items ?? [];
+        setSearchResults(Array.isArray(results) ? results : []);
+      } catch {
+        if (!cancelled) setSearchResults([]);
+      } finally {
+        if (!cancelled) setSearchingLocation(false);
+      }
+    }, 360);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [searchQuery]);
+
+  // Keep photo indices safely in bounds
+  useEffect(() => {
+    setPhotoIndex((cur) =>
+      newImages.length ? Math.min(cur, newImages.length - 1) : 0,
     );
-  }, [combinedImages.length]);
+    setPreviewPhotoIndex((cur) =>
+      newImages.length ? Math.min(cur, newImages.length - 1) : 0,
+    );
+  }, [newImages.length]);
+
+  const goToStep = (next: Step) => {
+    if (next === step) return;
+    Keyboard.dismiss();
+
+    const direction = next > step ? 1 : -1;
+    setStep(next);
+
+    stepOpacity.setValue(0);
+    stepTranslateX.setValue(direction * 24);
+
+    Animated.parallel([
+      Animated.timing(stepOpacity, {
+        toValue: 1,
+        duration: 220,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(stepTranslateX, {
+        toValue: 0,
+        duration: 220,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]).start();
+
+    setTimeout(() => {
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
+    }, 30);
+  };
+
+  const resetForm = () => {
+    setStep(1);
+    setPlaceName("");
+    setCategoryId("");
+    setDescription("");
+    setPriceRange("");
+    setSelectedLocation(null);
+    setSearchQuery("");
+    setSearchResults([]);
+    setManualMode(false);
+    setMarkerPosition(null);
+    setMapPreviewAddress("");
+    setMapSearchQuery("");
+    setLatitudeInput("");
+    setLongitudeInput("");
+    setNewImages([]);
+    setPhotoIndex(0);
+    setPreviewPhotoIndex(0);
+    scrollRef.current?.scrollTo({ y: 0, animated: true });
+  };
+
+  const handleConfirmReset = () => {
+    Alert.alert("Clear Draft", "Start over and clear everything you entered?", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Clear", style: "destructive", onPress: resetForm },
+    ]);
+  };
+
+  const handleToggleVibeChip = (chip: string) => {
+    setDescription((prev) => {
+      const trimmed = prev.trim();
+      if (trimmed.toLowerCase().includes(chip.toLowerCase())) {
+        return prev;
+      }
+      if (!trimmed) return `${chip}. `;
+      const sep = /[.!?]$/.test(trimmed) ? " " : ". ";
+      const combined = `${trimmed}${sep}${chip}. `;
+      return combined.slice(0, 500);
+    });
+  };
 
   const selectLocation = (item: any) => {
     const location: SelectedLocation = {
@@ -211,42 +466,31 @@ export default function AddPlaceScreen() {
     setSearchResults([]);
     setSearchQuery("");
     setManualMode(false);
-  };
-
-  const handleSearchLocation = async () => {
-    if (!searchQuery.trim()) return;
-    try {
-      setSearchingLocation(true);
-      const response = await locationApi.search(searchQuery.trim());
-      const results =
-        response?.data?.items ?? response?.data ?? response?.items ?? [];
-      setSearchResults(Array.isArray(results) ? results : []);
-    } catch (error: any) {
-      Alert.alert("Search Failed", "Unable to search for that location.");
-    } finally {
-      setSearchingLocation(false);
-    }
+    Keyboard.dismiss();
   };
 
   const handleUseCurrentLocation = async () => {
     try {
-      setSearchingLocation(true);
+      setDetectingGps(true);
       const permission = await Location.requestForegroundPermissionsAsync();
       if (permission.status !== "granted") {
         Alert.alert(
-          "Permission Required",
-          "Please allow location access to use your current location.",
+          "Location Permission",
+          "Allow location access to detect your current position.",
         );
         return;
       }
+
       const position = await Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.High,
       });
+
       const response = await locationApi.reverse(
         position.coords.latitude,
         position.coords.longitude,
       );
       const data = response?.data ?? response;
+
       selectLocation({
         displayName:
           data?.displayName ?? data?.display_name ?? "Current Location",
@@ -256,14 +500,35 @@ export default function AddPlaceScreen() {
         latitude: position.coords.latitude,
         longitude: position.coords.longitude,
       });
-    } catch (error: any) {
-      Alert.alert("Location Error", "Unable to get your current location.");
+      showFeedback("Location detected via GPS.");
+    } catch {
+      Alert.alert("Location Error", "Unable to detect your current location.");
     } finally {
-      setSearchingLocation(false);
+      setDetectingGps(false);
     }
   };
 
-  const openMap = async () => {
+  const reverseLookupPreview = async (lat: number, lng: number) => {
+    try {
+      setReversingPin(true);
+      const response = await locationApi.reverse(lat, lng);
+      const data = response?.data ?? response;
+      const label =
+        data?.displayName ??
+        data?.display_name ??
+        [data?.city, data?.state, data?.country].filter(Boolean).join(", ");
+      setMapPreviewAddress(label || `${lat.toFixed(5)}, ${lng.toFixed(5)}`);
+    } catch {
+      setMapPreviewAddress(`${lat.toFixed(5)}, ${lng.toFixed(5)}`);
+    } finally {
+      setReversingPin(false);
+    }
+  };
+
+  const openMapModal = async () => {
+    Keyboard.dismiss();
+    setShowCoordInputs(false);
+    setMapSearchQuery("");
     setMapVisible(true);
 
     if (selectedLocation) {
@@ -271,32 +536,31 @@ export default function AddPlaceScreen() {
         selectedLocation.longitude,
         selectedLocation.latitude,
       ];
-
       setMarkerPosition([
         selectedLocation.latitude,
         selectedLocation.longitude,
       ]);
-
+      setLatitudeInput(selectedLocation.latitude.toFixed(6));
+      setLongitudeInput(selectedLocation.longitude.toFixed(6));
+      setMapPreviewAddress(selectedLocation.displayName);
       setMapCenter(center);
       setMapZoom(15);
 
       setTimeout(() => {
-        mapCameraRef.current?.flyTo({
-          center,
-          zoom: 15,
-          duration: 700,
-        });
-      }, 100);
-
+        mapCameraRef.current?.flyTo({ center, zoom: 15, duration: 650 });
+      }, 150);
       return;
     }
 
+    await centerMapOnGps();
+  };
+
+  const centerMapOnGps = async () => {
     try {
-      setSearchingLocation(true);
-
+      setReversingPin(true);
       const permission = await Location.requestForegroundPermissionsAsync();
-
       if (permission.status !== "granted") {
+        setReversingPin(false);
         return;
       }
 
@@ -304,162 +568,168 @@ export default function AddPlaceScreen() {
         accuracy: Location.Accuracy.High,
       });
 
-      const latitude = position.coords.latitude;
-      const longitude = position.coords.longitude;
+      const lat = position.coords.latitude;
+      const lng = position.coords.longitude;
+      const center: [number, number] = [lng, lat];
 
-      const center: [number, number] = [longitude, latitude];
-
-      setMarkerPosition([latitude, longitude]);
+      setMarkerPosition([lat, lng]);
+      setLatitudeInput(lat.toFixed(6));
+      setLongitudeInput(lng.toFixed(6));
       setMapCenter(center);
       setMapZoom(15);
 
       setTimeout(() => {
-        mapCameraRef.current?.flyTo({
-          center,
-          zoom: 15,
-          duration: 800,
-        });
-      }, 100);
+        mapCameraRef.current?.flyTo({ center, zoom: 15, duration: 700 });
+      }, 120);
+
+      await reverseLookupPreview(lat, lng);
     } catch {
-      setMarkerPosition(null);
-    } finally {
-      setSearchingLocation(false);
+      setReversingPin(false);
     }
   };
 
   const handleMapSearch = async () => {
-    if (!mapSearchQuery.trim()) return;
+    const q = mapSearchQuery.trim();
+    if (!q) return;
+    Keyboard.dismiss();
 
     try {
       setMapSearching(true);
-
-      const response = await locationApi.search(mapSearchQuery.trim());
-
+      const response = await locationApi.search(q);
       const results =
         response?.data?.items ?? response?.data ?? response?.items ?? [];
 
       if (!Array.isArray(results) || !results.length) {
-        Alert.alert(
-          "Location Not Found",
-          "No locations were found for this search.",
-        );
+        Alert.alert("Not Found", "No locations matched that search.");
         return;
       }
 
-      const firstResult = results[0];
+      const first = results[0];
+      const lat = Number(first.latitude ?? first.lat);
+      const lng = Number(first.longitude ?? first.lon ?? first.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
 
-      const latitude = Number(firstResult.latitude ?? firstResult.lat);
-
-      const longitude = Number(
-        firstResult.longitude ?? firstResult.lon ?? firstResult.lng,
-      );
-
-      if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
-        Alert.alert(
-          "Invalid Location",
-          "The selected location does not have valid coordinates.",
-        );
-        return;
-      }
-
-      const center: [number, number] = [longitude, latitude];
-
-      setMarkerPosition([latitude, longitude]);
-
+      const center: [number, number] = [lng, lat];
+      setMarkerPosition([lat, lng]);
+      setLatitudeInput(lat.toFixed(6));
+      setLongitudeInput(lng.toFixed(6));
       setMapCenter(center);
       setMapZoom(15);
+      setMapPreviewAddress(
+        first.displayName ?? first.display_name ?? first.address ?? q,
+      );
 
-      mapCameraRef.current?.flyTo({
-        center,
-        zoom: 15,
-        duration: 800,
-      });
+      mapCameraRef.current?.flyTo({ center, zoom: 15, duration: 700 });
     } catch {
-      Alert.alert("Search Failed", "Unable to search for that location.");
+      Alert.alert("Search Failed", "Unable to search for that area.");
     } finally {
       setMapSearching(false);
     }
   };
 
   const handleApplyCoordinates = () => {
-    const latitude = Number(latitudeInput);
-    const longitude = Number(longitudeInput);
+    const lat = Number(latitudeInput);
+    const lng = Number(longitudeInput);
 
     if (
-      !Number.isFinite(latitude) ||
-      !Number.isFinite(longitude) ||
-      latitude < -90 ||
-      latitude > 90 ||
-      longitude < -180 ||
-      longitude > 180
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lng) ||
+      lat < -90 ||
+      lat > 90 ||
+      lng < -180 ||
+      lng > 180
     ) {
       Alert.alert(
         "Invalid Coordinates",
-        "Please enter valid latitude and longitude values.",
+        "Enter valid latitude (-90 to 90) and longitude (-180 to 180).",
       );
       return;
     }
 
-    const center: [number, number] = [longitude, latitude];
-
-    setMarkerPosition([latitude, longitude]);
-
+    Keyboard.dismiss();
+    const center: [number, number] = [lng, lat];
+    setMarkerPosition([lat, lng]);
     setMapCenter(center);
     setMapZoom(15);
-
-    mapCameraRef.current?.flyTo({
-      center,
-      zoom: 15,
-      duration: 800,
-    });
+    mapCameraRef.current?.flyTo({ center, zoom: 15, duration: 700 });
+    reverseLookupPreview(lat, lng);
   };
 
   const handleMapPress = (event: any) => {
-    const [longitude, latitude] = event.nativeEvent.lngLat;
-
-    setMarkerPosition([latitude, longitude]);
+    const [lng, lat] = event.nativeEvent.lngLat;
+    setMarkerPosition([lat, lng]);
+    setLatitudeInput(lat.toFixed(6));
+    setLongitudeInput(lng.toFixed(6));
+    reverseLookupPreview(lat, lng);
   };
 
   const confirmMapLocation = async () => {
     if (!markerPosition) return;
 
     try {
-      setSearchingLocation(true);
-
-      const [latitude, longitude] = markerPosition;
-
-      const response = await locationApi.reverse(latitude, longitude);
-
+      setReversingPin(true);
+      const [lat, lng] = markerPosition;
+      const response = await locationApi.reverse(lat, lng);
       const data = response?.data ?? response;
 
       selectLocation({
         displayName:
-          data?.displayName ?? data?.display_name ?? "Pinned Location",
+          data?.displayName ??
+          data?.display_name ??
+          mapPreviewAddress ??
+          "Pinned Location",
         city: data?.city ?? "Unknown City",
         state: data?.state ?? "Unknown State",
         country: data?.country ?? "Unknown Country",
-        latitude,
-        longitude,
+        latitude: lat,
+        longitude: lng,
       });
 
       setMapVisible(false);
     } catch {
       Alert.alert(
         "Location Error",
-        "Failed to get the address for this location.",
+        "Could not fetch the address for this pin. Try again.",
       );
     } finally {
-      setSearchingLocation(false);
+      setReversingPin(false);
     }
   };
 
-  const handleAddPhotos = async () => {
-    const remainingSlots = MAX_IMAGES - newImages.length;
-    if (remainingSlots <= 0) {
-      Alert.alert(
-        "Photo Limit Reached",
-        `You can add a maximum of ${MAX_IMAGES} photos.`,
-      );
+  const appendAssets = (assets: ImagePicker.ImagePickerAsset[]) => {
+    const valid: NewImage[] = [];
+
+    for (const asset of assets) {
+      if (!asset.uri) continue;
+      if (asset.fileSize && asset.fileSize > MAX_IMAGE_SIZE) {
+        Alert.alert(
+          "Image Too Large",
+          `${asset.fileName ?? "Selected image"} exceeds 5 MB and was skipped.`,
+        );
+        continue;
+      }
+
+      const extension =
+        asset.fileName?.split(".").pop()?.toLowerCase() ?? "jpg";
+
+      valid.push({
+        id: `img-${Date.now()}-${valid.length}-${asset.uri}`,
+        uri: asset.uri,
+        name:
+          asset.fileName ?? `place-${Date.now()}-${valid.length}.${extension}`,
+        type: asset.mimeType ?? "image/jpeg",
+      });
+    }
+
+    if (valid.length > 0) {
+      setNewImages((prev) => [...prev, ...valid].slice(0, MAX_IMAGES));
+    }
+  };
+
+  const handlePickFromGallery = async () => {
+    const remaining = MAX_IMAGES - newImages.length;
+    if (remaining <= 0) {
+      Alert.alert("Limit Reached", `You can add up to ${MAX_IMAGES} photos.`);
       return;
     }
 
@@ -467,7 +737,7 @@ export default function AddPlaceScreen() {
     if (!permission.granted) {
       Alert.alert(
         "Permission Required",
-        "Please allow photo library access to add photos.",
+        "Allow photo library access to select photos.",
       );
       return;
     }
@@ -475,86 +745,156 @@ export default function AddPlaceScreen() {
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ["images"],
       allowsMultipleSelection: true,
-      selectionLimit: remainingSlots,
+      selectionLimit: remaining,
       quality: 0.9,
     });
 
-    if (result.canceled || !result.assets.length) return;
-
-    const validImages: NewImage[] = [];
-    for (const asset of result.assets) {
-      if (!asset.uri) continue;
-      if (asset.fileSize && asset.fileSize > MAX_IMAGE_SIZE) {
-        Alert.alert(
-          "Image Too Large",
-          `${asset.fileName ?? "One selected image"} exceeds the 5 MB limit.`,
-        );
-        continue;
-      }
-      const extension =
-        asset.fileName?.split(".").pop()?.toLowerCase() ?? "jpg";
-      validImages.push({
-        uri: asset.uri,
-        name:
-          asset.fileName ??
-          `place-${Date.now()}-${validImages.length}.${extension}`,
-        type: asset.mimeType ?? "image/jpeg",
-      });
+    if (!result.canceled && result.assets.length > 0) {
+      appendAssets(result.assets);
     }
-    if (validImages.length) {
-      setNewImages((previous) => [...previous, ...validImages]);
-      setPhotoIndex(0);
+  };
+
+  const handleTakePhoto = async () => {
+    if (newImages.length >= MAX_IMAGES) {
+      Alert.alert("Limit Reached", `You can add up to ${MAX_IMAGES} photos.`);
+      return;
+    }
+
+    const permission = await ImagePicker.requestCameraPermissionsAsync();
+    if (!permission.granted) {
+      Alert.alert(
+        "Permission Required",
+        "Allow camera access to capture a photo.",
+      );
+      return;
+    }
+
+    const result = await ImagePicker.launchCameraAsync({
+      mediaTypes: ["images"],
+      quality: 0.9,
+    });
+
+    if (!result.canceled && result.assets.length > 0) {
+      appendAssets(result.assets);
     }
   };
 
   const handleRemovePhoto = (index: number) => {
-    setNewImages((previous) => previous.filter((_, i) => i !== index));
+    setNewImages((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const handleMakeCover = (index: number) => {
+    if (index <= 0 || index >= newImages.length) return;
+    setNewImages((prev) => {
+      const picked = prev[index];
+      return [picked, ...prev.filter((_, i) => i !== index)];
+    });
+    setPhotoIndex(0);
+    photoScrollRef.current?.scrollTo({ x: 0, animated: true });
+    showFeedback("Updated cover photo.");
+  };
+
+  const handleMovePhoto = (index: number, delta: -1 | 1) => {
+    const target = index + delta;
+    if (target < 0 || target >= newImages.length) return;
+
+    setNewImages((prev) => {
+      const copy = [...prev];
+      const temp = copy[index];
+      copy[index] = copy[target];
+      copy[target] = temp;
+      return copy;
+    });
+    setPhotoIndex(target);
+    photoScrollRef.current?.scrollTo({
+      x: target * carouselWidth,
+      animated: true,
+    });
+  };
+
+  const handleCarouselLayout = (event: LayoutChangeEvent) => {
+    const w = event.nativeEvent.layout.width;
+    if (w > 0 && Math.abs(w - carouselWidth) > 1) {
+      setCarouselWidth(w);
+    }
+  };
+
+  const handlePreviewCardLayout = (event: LayoutChangeEvent) => {
+    const w = event.nativeEvent.layout.width;
+    if (w > 0 && Math.abs(w - previewCardWidth) > 1) {
+      setPreviewCardWidth(w);
+    }
+  };
+
+  const handlePhotoScroll = (
+    event: NativeSyntheticEvent<NativeScrollEvent>,
+  ) => {
+    if (carouselWidth <= 0) return;
+    const next = Math.round(event.nativeEvent.contentOffset.x / carouselWidth);
+    if (next !== photoIndex && next >= 0 && next < newImages.length) {
+      setPhotoIndex(next);
+    }
+  };
+
+  const handlePreviewPhotoScroll = (
+    event: NativeSyntheticEvent<NativeScrollEvent>,
+  ) => {
+    if (previewCardWidth <= 0) return;
+    const next = Math.round(
+      event.nativeEvent.contentOffset.x / previewCardWidth,
+    );
+    if (next !== previewPhotoIndex && next >= 0 && next < newImages.length) {
+      setPreviewPhotoIndex(next);
+    }
   };
 
   const handleNext = () => {
     if (step === 1) {
       if (!canContinueStep1) {
         Alert.alert(
-          "Incomplete Information",
-          "Enter a place name, select a category, and write at least 20 characters in the description.",
+          "Almost there",
+          "Add a name (3+ chars), select a category, and write a description (20+ chars).",
         );
         return;
       }
-      setStep(2);
+      goToStep(2);
       return;
     }
     if (step === 2) {
       if (!canContinueStep2) {
         Alert.alert(
           "Location Required",
-          "Please select a location using search, current location, or the map.",
+          "Select a location using GPS, search, or the map picker.",
         );
         return;
       }
-      setStep(3);
+      goToStep(3);
       return;
     }
     if (step === 3) {
-      setPhotoIndex(0);
-      setStep(4);
+      setPreviewPhotoIndex(0);
+      goToStep(4);
     }
   };
 
   const handleBack = () => {
-    if (step > 1) setStep((current) => (current - 1) as Step);
+    if (step > 1) {
+      goToStep((step - 1) as Step);
+    }
   };
 
   const handlePublish = async () => {
-    if (!canContinueStep1 || !canContinueStep2) {
+    if (!canContinueStep1 || !canContinueStep2 || !selectedLocation) {
       Alert.alert(
         "Incomplete Information",
-        "Please complete the required information before publishing.",
+        "Complete all required details before publishing.",
       );
       return;
     }
 
     try {
-      setSaving(true);
+      setPublishStage("creating");
+
       const response = await placesApi.create({
         name: placeName.trim(),
         description: description.trim(),
@@ -571,900 +911,2102 @@ export default function AddPlaceScreen() {
       const createdPlace =
         response?.data?.place ?? response?.data ?? response?.place;
       const placeId = createdPlace?.id;
-      const slug = createdPlace?.slug;
+      const slug = createdPlace?.slug ?? null;
 
-      if (!placeId)
+      if (!placeId) {
         throw new Error("Place was created but no place ID was returned.");
-
-      if (newImages.length) {
-        setUploadingImages(true);
-        await placeImageApi.upload(placeId, newImages);
-        setUploadingImages(false);
       }
 
-      ToastAndroid.show("Place added successfully.", ToastAndroid.SHORT);
+      if (newImages.length > 0) {
+        setPublishStage("uploading");
+        await placeImageApi.upload(
+          placeId,
+          newImages.map(({ uri, name, type }) => ({ uri, name, type })),
+        );
+      }
 
-      router.replace("/(tabs)/profile?tab=places" as any);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["places"] }),
+        queryClient.invalidateQueries({ queryKey: ["my-places"] }),
+        queryClient.invalidateQueries({ queryKey: ["my-profile"] }),
+      ]);
+
+      setPublishedName(placeName.trim());
+      setPublishedSlug(slug);
+      setPublishStage("success");
     } catch (error: any) {
-      setUploadingImages(false);
+      setPublishStage("idle");
       Alert.alert(
         "Publish Failed",
-        error.response?.data?.message ??
-          error.message ??
-          "Unable to publish this place.",
+        error?.response?.data?.message ??
+          error?.message ??
+          "Unable to publish this place right now.",
       );
-    } finally {
-      setSaving(false);
     }
   };
 
-  const renderStep1 = () => (
-    <View style={styles.formSection}>
-      <Text style={styles.formTitle}>Basic Information</Text>
+  const handleFinishCelebration = (target: "place" | "profile" | "another") => {
+    const slug = publishedSlug;
+    setPublishStage("idle");
+    setPublishedSlug(null);
+    setPublishedName("");
+    resetForm();
 
-      <Text style={styles.formDescription}>Tell us about this place.</Text>
+    if (target === "place" && slug) {
+      router.push(`/places/${slug}` as any);
+    } else if (target === "profile") {
+      router.replace("/(tabs)/profile?tab=places" as any);
+    }
+  };
 
-      <View style={styles.field}>
-        <View style={styles.fieldHeader}>
-          <Text style={styles.label}>Place Name</Text>
-          <Text style={styles.counter}>{placeName.length}/100</Text>
-        </View>
+  const progressWidth = progressAnim.interpolate({
+    inputRange: [1, 4],
+    outputRange: ["25%", "100%"],
+  });
 
-        <View style={styles.inputContainer}>
-          <TextInput
-            value={placeName}
-            onChangeText={setPlaceName}
-            placeholder="e.g. Blue Tokai Coffee Roasters"
-            placeholderTextColor="#a1a1aa"
-            maxLength={100}
-            style={styles.input}
-          />
-        </View>
+  const descProgress = Math.min(description.trim().length / 20, 1);
+  const currentStepMeta = STEPS[step - 1];
+  const photoHeight = Math.round(carouselWidth * 0.65);
+  const previewMediaHeight = Math.round(previewCardWidth * 0.62);
+  const isPublishing =
+    publishStage === "creating" || publishStage === "uploading";
 
-        <Text
-          style={[
-            styles.validationText,
-            placeName.trim().length >= 3 && styles.validationSuccess,
-          ]}
-        >
-          {placeName.trim().length >= 3
-            ? "✓ Looks good"
-            : "Minimum 3 characters"}
-        </Text>
-      </View>
-
-      <View style={styles.field}>
-        <Text style={styles.label}>Category</Text>
-
-        {categoriesLoading ? (
-          <View style={styles.inlineLoading}>
-            <ActivityIndicator size="small" color="#2563eb" />
-
-            <Text style={styles.inlineLoadingText}>Loading categories...</Text>
+  return (
+    <View style={[styles.screen, { backgroundColor: colors.background }]}>
+      {/* Sticky Animated Header */}
+      <View
+        style={[
+          styles.header,
+          {
+            backgroundColor: colors.background,
+            borderBottomColor: colors.border,
+          },
+        ]}
+      >
+        <View style={styles.headerTopRow}>
+          <View>
+            <Text style={[styles.pageTitle, { color: colors.text }]}>
+              Add Place
+            </Text>
+            <Text style={[styles.pageStepHint, { color: colors.textMuted }]}>
+              Step {step} of 4 · {currentStepMeta.short}
+            </Text>
           </View>
-        ) : (
-          <View style={styles.categoryGrid}>
-            {categories.map((category) => {
-              const selected = category.id === categoryId;
+
+          <View style={styles.headerRight}>
+            {/* Live Listing Readiness Pill */}
+            <View
+              style={[
+                styles.scorePill,
+                {
+                  backgroundColor:
+                    listingScore >= 90 ? colors.successSubtle : colors.surface,
+                  borderColor:
+                    listingScore >= 90 ? colors.success : colors.border,
+                },
+              ]}
+            >
+              <Sparkles
+                size={12}
+                strokeWidth={2.2}
+                color={listingScore >= 90 ? colors.success : accentBg}
+              />
+              <Text
+                allowFontScaling={false}
+                style={[
+                  styles.scorePillText,
+                  {
+                    color:
+                      listingScore >= 90
+                        ? colors.success
+                        : colors.textSecondary,
+                  },
+                ]}
+              >
+                {listingScore}% · {scoreLabel}
+              </Text>
+            </View>
+
+            {isDirty ? (
+              <Pressable
+                onPress={handleConfirmReset}
+                hitSlop={8}
+                accessibilityLabel="Reset form"
+                style={({ pressed }) => [
+                  styles.resetIconBtn,
+                  {
+                    backgroundColor: pressed
+                      ? colors.surfacePressed
+                      : colors.surface,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                <RotateCcw
+                  size={15}
+                  strokeWidth={2.1}
+                  color={colors.textMuted}
+                />
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
+
+        {/* Smooth Gliding Progress Track + Tappable Step Labels */}
+        <View style={styles.stepperWrap}>
+          <View
+            style={[
+              styles.progressRail,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
+          >
+            <Animated.View
+              style={[
+                styles.progressActiveFill,
+                {
+                  width: progressWidth,
+                  backgroundColor: accentBg,
+                },
+              ]}
+            />
+          </View>
+
+          <View style={styles.stepLabelsRow}>
+            {STEPS.map((item) => {
+              const isActive = item.number === step;
+              const isDone = item.number < step;
+              const canJump =
+                isDone ||
+                (item.number === 2 && canContinueStep1) ||
+                (item.number === 3 && canContinueStep1 && canContinueStep2) ||
+                (item.number === 4 && canContinueStep1 && canContinueStep2);
 
               return (
                 <Pressable
-                  key={category.id}
-                  onPress={() => setCategoryId(category.id)}
-                  style={[
-                    styles.categoryCard,
-                    selected && styles.categoryCardSelected,
-                  ]}
+                  key={item.number}
+                  disabled={!canJump}
+                  onPress={() => canJump && goToStep(item.number)}
+                  hitSlop={6}
+                  style={styles.stepLabelBtn}
                 >
+                  {isDone ? (
+                    <Check size={11} strokeWidth={2.8} color={accentBg} />
+                  ) : null}
                   <Text
+                    numberOfLines={1}
                     style={[
-                      styles.categoryText,
-                      selected && styles.categoryTextSelected,
+                      styles.stepperLabel,
+                      {
+                        color: isActive
+                          ? colors.text
+                          : isDone
+                            ? colors.textSecondary
+                            : colors.textMuted,
+                        fontWeight: isActive ? "700" : "500",
+                      },
                     ]}
                   >
-                    {category.name}
+                    {item.short}
                   </Text>
-
-                  {selected && (
-                    <View style={styles.categoryCheck}>
-                      <Check size={13} color="#ffffff" strokeWidth={2.5} />
-                    </View>
-                  )}
                 </Pressable>
               );
             })}
           </View>
-        )}
-      </View>
-
-      <View style={styles.field}>
-        <View style={styles.fieldHeader}>
-          <Text style={styles.label}>Description</Text>
-
-          <Text style={styles.counter}>{description.length}/500</Text>
-        </View>
-
-        <TextInput
-          value={description}
-          onChangeText={setDescription}
-          placeholder="Tell people what makes this place special..."
-          placeholderTextColor="#a1a1aa"
-          multiline
-          maxLength={500}
-          textAlignVertical="top"
-          style={styles.descriptionInput}
-        />
-
-        <Text
-          style={[
-            styles.validationText,
-            description.trim().length >= 20 && styles.validationSuccess,
-          ]}
-        >
-          {description.trim().length >= 20
-            ? "✓ Good description"
-            : "Minimum 20 characters"}
-        </Text>
-      </View>
-
-      <View style={styles.field}>
-        <Text style={styles.label}>Price Range</Text>
-
-        <View style={styles.priceGrid}>
-          {[
-            {
-              label: "Budget",
-              value: "BUDGET",
-            },
-            {
-              label: "Moderate",
-              value: "MODERATE",
-            },
-            {
-              label: "Expensive",
-              value: "EXPENSIVE",
-            },
-            {
-              label: "Luxury",
-              value: "LUXURY",
-            },
-          ].map((price) => {
-            const selected = priceRange === price.value;
-
-            return (
-              <Pressable
-                key={price.value}
-                onPress={() => setPriceRange(price.value)}
-                style={[styles.priceCard, selected && styles.priceCardSelected]}
-              >
-                <Text
-                  style={[
-                    styles.priceLabel,
-                    selected && styles.priceLabelSelected,
-                  ]}
-                >
-                  {price.label}
-                </Text>
-              </Pressable>
-            );
-          })}
         </View>
       </View>
 
-      <View style={styles.navigationRow}>
-        <View />
-
-        <Pressable
-          style={[
-            styles.nextButton,
-            !canContinueStep1 && styles.disabledButton,
-          ]}
-          onPress={handleNext}
-          disabled={!canContinueStep1}
-        >
-          <Text style={styles.nextButtonText}>Next</Text>
-
-          <ChevronRight size={18} color="#ffffff" />
-        </Pressable>
-      </View>
-    </View>
-  );
-  const renderStep2 = () => (
-    <View style={styles.formSection}>
-      <Text style={styles.formTitle}>Location</Text>
-
-      <Text style={styles.formDescription}>
-        Tell us where this place is located.
-      </Text>
-
-      {!mapVisible ? (
-        <>
-          <View style={styles.locationActions}>
-            <Pressable
-              style={styles.locationAction}
-              onPress={handleUseCurrentLocation}
-              disabled={searchingLocation}
-            >
-              {searchingLocation ? (
-                <ActivityIndicator size="small" color="#ffffff" />
-              ) : (
-                <LocateFixed size={18} color="#2563eb" />
-              )}
-
-              <Text style={styles.locationActionText}>
-                {searchingLocation ? "Detecting..." : "Use Current Location"}
-              </Text>
-            </Pressable>
-
-            <Pressable style={styles.locationAction} onPress={openMap}>
-              <MapPin size={18} color="#2563eb" />
-
-              <Text
-                style={[
-                  styles.locationActionText,
-                  styles.locationActionTextSecondary,
-                ]}
-              >
-                Pick on Map
-              </Text>
-            </Pressable>
-          </View>
-
-          <View style={styles.field}>
-            <Text style={styles.label}>Search Address</Text>
-
-            <View style={styles.searchContainer}>
-              <Search size={18} color="#71717a" />
-
-              <TextInput
-                value={searchQuery}
-                onChangeText={setSearchQuery}
-                onSubmitEditing={handleSearchLocation}
-                placeholder="Search city, area or address..."
-                placeholderTextColor="#a1a1aa"
-                returnKeyType="search"
-                style={styles.searchInput}
-              />
-
-              {searchingLocation && (
-                <ActivityIndicator size="small" color="#2563eb" />
-              )}
-            </View>
-
-            {searchResults.length > 0 && (
-              <View style={styles.searchResults}>
-                {searchResults.map((item, index) => (
-                  <Pressable
-                    key={`${item.displayName ?? item.display_name ?? index}-${index}`}
-                    style={styles.searchResult}
-                    onPress={() => selectLocation(item)}
-                  >
-                    <MapPin size={17} color="#71717a" />
-
-                    <Text style={styles.searchResultText} numberOfLines={2}>
-                      {item.displayName ??
-                        item.display_name ??
-                        item.address ??
-                        "Location"}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-            )}
-          </View>
-        </>
-      ) : (
-        <View style={styles.mapPicker}>
-          <View style={styles.mapJumpCard}>
-            <Text style={styles.mapJumpTitle}>Jump to a specific area</Text>
-
-            <View style={styles.mapSearchRow}>
-              <View style={styles.mapSearchInputWrapper}>
-                <TextInput
-                  value={mapSearchQuery}
-                  onChangeText={setMapSearchQuery}
-                  onSubmitEditing={handleMapSearch}
-                  placeholder="Search area..."
-                  placeholderTextColor="#a1a1aa"
-                  returnKeyType="search"
-                  style={styles.mapSearchInput}
-                />
-
-                <Pressable
-                  style={styles.mapSearchButton}
-                  onPress={handleMapSearch}
-                  disabled={mapSearching}
-                >
-                  {mapSearching ? (
-                    <ActivityIndicator size="small" color="#2563eb" />
-                  ) : (
-                    <Text style={styles.mapSearchButtonText}>Search</Text>
-                  )}
-                </Pressable>
-              </View>
-            </View>
-
-            <View style={styles.coordinateRow}>
-              <TextInput
-                value={latitudeInput}
-                onChangeText={setLatitudeInput}
-                placeholder="Lat"
-                placeholderTextColor="#a1a1aa"
-                keyboardType="numbers-and-punctuation"
-                style={styles.coordinateInput}
-              />
-
-              <TextInput
-                value={longitudeInput}
-                onChangeText={setLongitudeInput}
-                placeholder="Lng"
-                placeholderTextColor="#a1a1aa"
-                keyboardType="numbers-and-punctuation"
-                style={styles.coordinateInput}
-              />
-
-              <Pressable
-                style={styles.coordinateGoButton}
-                onPress={handleApplyCoordinates}
-              >
-                <Text style={styles.coordinateGoText}>Go</Text>
-              </Pressable>
-            </View>
-          </View>
-
-          <Text style={styles.mapInstruction}>
-            Click anywhere on the map below to move the pin manually.
-          </Text>
-
-          <View style={styles.mapContainer}>
-            <Map
-              style={styles.map}
-              mapStyle="https://tiles.openfreemap.org/styles/liberty"
-              onPress={handleMapPress}
-              attribution
-              compass
-            >
-              <Camera
-                ref={mapCameraRef}
-                initialViewState={{
-                  center: mapCenter,
-                  zoom: mapZoom,
-                }}
-              />
-
-              {markerPosition && (
-                <Marker
-                  id="selected-location"
-                  lngLat={[markerPosition[1], markerPosition[0]]}
-                >
-                  <View style={styles.mapMarker}>
-                    <MapPin
-                      size={38}
-                      color="#2563eb"
-                      fill="#ffffff"
-                      strokeWidth={2}
-                    />
-                  </View>
-                </Marker>
-              )}
-            </Map>
-
-            <View style={styles.mapCurrentLocationButton}>
-              <Pressable
-                onPress={openMap}
-                style={styles.mapCurrentLocationInner}
-              >
-                <LocateFixed size={19} color="#18181b" />
-              </Pressable>
-            </View>
-          </View>
-
-          <View style={styles.mapActions}>
-            <Pressable
-              style={styles.mapCancelButton}
-              onPress={() => {
-                setMapVisible(false);
-                setMapSearchQuery("");
-                setLatitudeInput("");
-                setLongitudeInput("");
-              }}
-            >
-              <Text style={styles.mapCancelText}>Cancel</Text>
-            </Pressable>
-
-            <Pressable
-              style={[
-                styles.confirmLocationButton,
-                !markerPosition && styles.disabledButton,
-              ]}
-              onPress={confirmMapLocation}
-              disabled={!markerPosition || searchingLocation}
-            >
-              {searchingLocation ? (
-                <ActivityIndicator size="small" color="#ffffff" />
-              ) : (
-                <Check size={18} color="#ffffff" />
-              )}
-
-              <Text style={styles.confirmLocationText}>Confirm Location</Text>
-            </Pressable>
-          </View>
-        </View>
-      )}
-
-      {selectedLocation && !mapVisible && (
-        <View style={styles.selectedLocationCard}>
-          <View style={styles.selectedLocationHeader}>
-            <View style={styles.selectedLocationIcon}>
-              <MapPin size={19} color="#2563eb" />
-            </View>
-
-            <View style={styles.selectedLocationContent}>
-              <Text style={styles.selectedLocationTitle}>
-                Selected Location
-              </Text>
-
-              {manualMode ? (
-                <>
-                  <TextInput
-                    value={selectedLocation.displayName}
-                    onChangeText={(value) =>
-                      setSelectedLocation((current) =>
-                        current
-                          ? {
-                              ...current,
-                              displayName: value,
-                            }
-                          : current,
-                      )
-                    }
-                    placeholder="Address"
-                    placeholderTextColor="#a1a1aa"
-                    style={styles.locationInput}
-                  />
-
-                  <View style={styles.manualLocationGrid}>
-                    <View style={styles.manualLocationField}>
-                      <Text style={styles.manualFieldLabel}>City</Text>
-
-                      <TextInput
-                        value={selectedLocation.city}
-                        onChangeText={(value) =>
-                          setSelectedLocation((current) =>
-                            current
-                              ? {
-                                  ...current,
-                                  city: value,
-                                }
-                              : current,
-                          )
-                        }
-                        placeholder="City"
-                        placeholderTextColor="#a1a1aa"
-                        style={styles.locationInput}
-                      />
-                    </View>
-
-                    <View style={styles.manualLocationField}>
-                      <Text style={styles.manualFieldLabel}>State</Text>
-
-                      <TextInput
-                        value={selectedLocation.state}
-                        onChangeText={(value) =>
-                          setSelectedLocation((current) =>
-                            current
-                              ? {
-                                  ...current,
-                                  state: value,
-                                }
-                              : current,
-                          )
-                        }
-                        placeholder="State"
-                        placeholderTextColor="#a1a1aa"
-                        style={styles.locationInput}
-                      />
-                    </View>
-                  </View>
-
-                  <Text style={styles.manualFieldLabel}>Country</Text>
-
-                  <TextInput
-                    value={selectedLocation.country}
-                    onChangeText={(value) =>
-                      setSelectedLocation((current) =>
-                        current
-                          ? {
-                              ...current,
-                              country: value,
-                            }
-                          : current,
-                      )
-                    }
-                    placeholder="Country"
-                    placeholderTextColor="#a1a1aa"
-                    style={styles.locationInput}
-                  />
-
-                  <Text style={styles.coordinatesText}>
-                    Coordinates: {selectedLocation.latitude.toFixed(6)},{" "}
-                    {selectedLocation.longitude.toFixed(6)} (Locked to Map Pin)
-                  </Text>
-                </>
-              ) : (
-                <>
-                  <Text
-                    style={styles.selectedLocationAddress}
-                    numberOfLines={3}
-                  >
-                    {selectedLocation.displayName}
-                  </Text>
-
-                  <Text style={styles.selectedLocationMeta}>
-                    {[
-                      selectedLocation.city,
-                      selectedLocation.state,
-                      selectedLocation.country,
-                    ]
-                      .filter(Boolean)
-                      .join(", ")}
-                  </Text>
-                </>
-              )}
-            </View>
-
-            <Pressable
-              style={styles.editLocationButton}
-              onPress={() => setManualMode((current) => !current)}
-            >
-              <Pencil size={15} color="#2563eb" />
-
-              <Text style={styles.editLocationText}>
-                {manualMode ? "Done" : "Edit Manually"}
-              </Text>
-            </Pressable>
-          </View>
-        </View>
-      )}
-
-      <View style={styles.navigationRow}>
-        <Pressable style={styles.secondaryButton} onPress={handleBack}>
-          <ChevronLeft size={18} color="#18181b" />
-
-          <Text style={styles.secondaryButtonText}>Back</Text>
-        </Pressable>
-
-        <Pressable
-          style={[
-            styles.nextButton,
-            (!canContinueStep2 || mapVisible) && styles.disabledButton,
-          ]}
-          onPress={handleNext}
-          disabled={!canContinueStep2 || mapVisible}
-        >
-          <Text style={styles.nextButtonText}>Next</Text>
-
-          <ChevronRight size={18} color="#ffffff" />
-        </Pressable>
-      </View>
-    </View>
-  );
-
-  const renderStep3 = () => (
-    <View style={styles.formSection}>
-      <Text style={styles.formTitle}>Photos</Text>
-      <Text style={styles.formDescription}>
-        Add high-quality photos to help people discover this place.
-      </Text>
-
-      <View style={styles.photoSection}>
-        <View style={styles.photoSectionHeader}>
-          <View>
-            <Text style={styles.sectionLabel}>Place Photos</Text>
-            <Text style={styles.photoCountText}>
-              {newImages.length} of {MAX_IMAGES} photos
-            </Text>
-          </View>
-          <Pressable
-            style={[
-              styles.addPhotosButton,
-              newImages.length >= MAX_IMAGES && styles.disabledAddPhotosButton,
-            ]}
-            disabled={newImages.length >= MAX_IMAGES}
-            onPress={handleAddPhotos}
-          >
-            <ImagePlus
-              size={17}
-              color={newImages.length >= MAX_IMAGES ? "#a1a1aa" : "#2563eb"}
-            />
-            <Text
-              style={[
-                styles.addPhotosButtonText,
-                newImages.length >= MAX_IMAGES &&
-                  styles.disabledAddPhotosButtonText,
-              ]}
-            >
-              Add Photos
-            </Text>
-          </Pressable>
-        </View>
-
-        {combinedImages.length > 0 ? (
-          <PhotoCarousel
-            images={combinedImages}
-            index={photoIndex}
-            onIndexChange={setPhotoIndex}
-            onRemove={handleRemovePhoto}
-          />
-        ) : (
-          <View style={styles.emptyPhotos}>
-            <ImagePlus size={38} color="#a1a1aa" />
-            <Text style={styles.emptyPhotosTitle}>No photos added</Text>
-            <Text style={styles.emptyPhotosText}>
-              Add photos that clearly show the place and help visitors know what
-              to expect.
-            </Text>
-            <Pressable
-              style={styles.emptyAddPhotosButton}
-              onPress={handleAddPhotos}
-            >
-              <ImagePlus size={18} color="#ffffff" />
-              <Text style={styles.emptyAddPhotosText}>Add Photos</Text>
-            </Pressable>
-          </View>
-        )}
-
-        {newImages.length < MAX_IMAGES && combinedImages.length > 0 && (
-          <Pressable style={styles.uploadPhotosCard} onPress={handleAddPhotos}>
-            <View style={styles.uploadIconContainer}>
-              <ImagePlus size={22} color="#2563eb" />
-            </View>
-            <View style={styles.uploadTextContainer}>
-              <Text style={styles.uploadTitle}>Add more photos</Text>
-              <Text style={styles.uploadDescription}>
-                JPG, PNG or WEBP • Maximum 5 MB per image
-              </Text>
-            </View>
-            <ChevronRight size={19} color="#a1a1aa" />
-          </Pressable>
-        )}
-
-        <View style={styles.photoInfo}>
-          <ImagePlus size={18} color="#2563eb" />
-          <Text style={styles.photoInfoText}>
-            You can add up to {MAX_IMAGES} photos. Photos will be uploaded when
-            you publish the place.
-          </Text>
-        </View>
-      </View>
-
-      <View style={styles.navigationRow}>
-        <Pressable style={styles.secondaryButton} onPress={handleBack}>
-          <ChevronLeft size={18} color="#18181b" />
-          <Text style={styles.secondaryButtonText}>Back</Text>
-        </Pressable>
-        <Pressable style={styles.nextButton} onPress={handleNext}>
-          <Text style={styles.nextButtonText}>Next</Text>
-          <ChevronRight size={18} color="#ffffff" />
-        </Pressable>
-      </View>
-    </View>
-  );
-
-  const renderStep4 = () => (
-    <View style={styles.formSection}>
-      <Text style={styles.formTitle}>Review & Publish</Text>
-      <Text style={styles.formDescription}>
-        Review your information before publishing the place.
-      </Text>
-
-      <View style={styles.reviewCard}>
-        <View style={styles.reviewHeader}>
-          <Text style={styles.reviewCardTitle}>Basic Information</Text>
-          <Pressable style={styles.reviewEditButton} onPress={() => setStep(1)}>
-            <Pencil size={15} color="#2563eb" />
-            <Text style={styles.reviewEditButtonText}>Edit</Text>
-          </Pressable>
-        </View>
-        <View style={styles.reviewRow}>
-          <Text style={styles.reviewLabel}>Name</Text>
-          <Text style={styles.reviewValue}>{placeName}</Text>
-        </View>
-        <View style={styles.reviewRow}>
-          <Text style={styles.reviewLabel}>Category</Text>
-          <Text style={styles.reviewValue}>
-            {selectedCategory?.name ?? "Not selected"}
-          </Text>
-        </View>
-        <View style={styles.reviewRowColumn}>
-          <Text style={styles.reviewLabel}>Description</Text>
-          <Text style={styles.reviewDescription}>{description}</Text>
-        </View>
-        <View style={styles.reviewRow}>
-          <Text style={styles.reviewLabel}>Price Range</Text>
-          <Text style={styles.reviewValue}>
-            {priceRange || "Not specified"}
-          </Text>
-        </View>
-      </View>
-
-      <View style={styles.reviewCard}>
-        <View style={styles.reviewHeader}>
-          <Text style={styles.reviewCardTitle}>Location</Text>
-          <Pressable style={styles.reviewEditButton} onPress={() => setStep(2)}>
-            <Pencil size={15} color="#2563eb" />
-            <Text style={styles.reviewEditButtonText}>Edit</Text>
-          </Pressable>
-        </View>
-        <Text style={styles.reviewLocation}>
-          {selectedLocation?.displayName || "Location not selected"}
-        </Text>
-        <Text style={styles.reviewLocationDetails}>
-          {[
-            selectedLocation?.city,
-            selectedLocation?.state,
-            selectedLocation?.country,
-          ]
-            .filter(Boolean)
-            .join(", ")}
-        </Text>
-      </View>
-
-      <View style={styles.reviewCard}>
-        <View style={styles.reviewPhotoHeader}>
-          <View>
-            <Text style={styles.reviewCardTitle}>Photos</Text>
-            <Text style={styles.reviewPhotoCount}>
-              {newImages.length} of {MAX_IMAGES} photos
-            </Text>
-          </View>
-          <Pressable
-            style={styles.reviewEditButton}
-            onPress={() => {
-              setPhotoIndex(0);
-              setStep(3);
-            }}
-          >
-            <Pencil size={15} color="#2563eb" />
-            <Text style={styles.reviewEditButtonText}>Edit</Text>
-          </Pressable>
-        </View>
-        {combinedImages.length > 0 ? (
-          <PhotoCarousel
-            images={combinedImages}
-            index={photoIndex}
-            onIndexChange={setPhotoIndex}
-            onRemove={handleRemovePhoto}
-          />
-        ) : (
-          <View style={styles.reviewEmptyPhotos}>
-            <ImagePlus size={27} color="#a1a1aa" />
-            <Text style={styles.reviewEmptyPhotosText}>No photos selected</Text>
-          </View>
-        )}
-      </View>
-
-      <View style={styles.publishInfo}>
-        <Check size={18} color="#2563eb" />
-        <Text style={styles.publishInfoText}>
-          By publishing, you confirm that the information provided is accurate
-          and appropriate for LocalLens.
-        </Text>
-      </View>
-
-      <View style={styles.navigationRow}>
-        <Pressable
-          style={styles.secondaryButton}
-          onPress={handleBack}
-          disabled={saving || uploadingImages}
-        >
-          <ChevronLeft size={18} color="#18181b" />
-          <Text style={styles.secondaryButtonText}>Back</Text>
-        </Pressable>
-        <Pressable
-          style={[
-            styles.publishButton,
-            (saving || uploadingImages) && styles.disabledButton,
-          ]}
-          onPress={handlePublish}
-          disabled={saving || uploadingImages}
-        >
-          {saving || uploadingImages ? (
-            <ActivityIndicator size="small" color="#ffffff" />
-          ) : (
-            <Save size={18} color="#ffffff" />
-          )}
-          <Text style={styles.publishButtonText}>
-            {uploadingImages
-              ? "Uploading Photos..."
-              : saving
-                ? "Publishing..."
-                : "Publish Place"}
-          </Text>
-        </Pressable>
-      </View>
-    </View>
-  );
-
-  return (
-    <View style={styles.screen}>
       <KeyboardAvoidingView
-        style={styles.keyboard}
+        style={styles.flex}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
         <ScrollView
-          style={styles.scroll}
-          contentContainerStyle={styles.content}
+          ref={scrollRef}
+          style={styles.flex}
+          contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          <Text style={styles.title}>Add Place</Text>
-          <Text style={styles.subtitle}>
-            Share a place with the LocalLens community.
-          </Text>
-
-          <View style={styles.progressSection}>
-            <View style={styles.progressHeader}>
-              <Text style={styles.stepNumber}>
-                Step {step} of {steps.length}
+          {/* Animated Step Body Container */}
+          <Animated.View
+            style={{
+              opacity: stepOpacity,
+              transform: [{ translateX: stepTranslateX }],
+            }}
+          >
+            {/* Step Headline */}
+            <View style={styles.stepIntro}>
+              <Text style={[styles.stepHeading, { color: colors.text }]}>
+                {currentStepMeta.title}
               </Text>
-              <Text style={styles.stepName}>{steps[step - 1]}</Text>
+              <Text
+                style={[styles.stepSubheading, { color: colors.textSecondary }]}
+              >
+                {currentStepMeta.subtitle}
+              </Text>
             </View>
-            <View style={styles.progressTrack}>
-              <View
-                style={[
-                  styles.progressFill,
-                  { width: `${(step / steps.length) * 100}%` },
-                ]}
-              />
-            </View>
-            <View style={styles.stepsRow}>
-              {steps.map((label, index) => {
-                const number = index + 1;
-                const active = number === step;
-                const completed = number < step;
-                return (
-                  <View key={label} style={styles.stepItem}>
-                    <View
-                      style={[
-                        styles.stepCircle,
-                        (active || completed) && styles.stepCircleActive,
-                      ]}
-                    >
-                      {completed ? (
-                        <Check size={14} color="#ffffff" />
-                      ) : (
-                        <Text
-                          style={[
-                            styles.stepCircleText,
-                            active && styles.stepCircleTextActive,
-                          ]}
-                        >
-                          {number}
-                        </Text>
-                      )}
-                    </View>
-                    <Text
-                      style={[
-                        styles.stepLabel,
-                        active && styles.stepLabelActive,
-                      ]}
-                      numberOfLines={2}
-                    >
-                      {label}
+
+            {/* ================= STEP 1: DETAILS ================= */}
+            {step === 1 ? (
+              <View style={styles.stepBody}>
+                {/* Place Name */}
+                <View style={styles.field}>
+                  <View style={styles.labelRow}>
+                    <Text style={[styles.label, { color: colors.text }]}>
+                      Place name
+                    </Text>
+                    <Text style={[styles.counter, { color: colors.textMuted }]}>
+                      {placeName.length}/100
                     </Text>
                   </View>
-                );
-              })}
+
+                  <TextInput
+                    value={placeName}
+                    onChangeText={setPlaceName}
+                    onFocus={() => setFocusedField("name")}
+                    onBlur={() => setFocusedField(null)}
+                    placeholder="Enter the official place name"
+                    placeholderTextColor={colors.textMuted}
+                    maxLength={100}
+                    style={[
+                      styles.input,
+                      {
+                        backgroundColor: colors.surface,
+                        color: colors.text,
+                        borderColor:
+                          focusedField === "name" ? accentBg : colors.border,
+                      },
+                    ]}
+                  />
+
+                  <View style={styles.statusRow}>
+                    {placeName.trim().length >= 3 ? (
+                      <Check
+                        size={13}
+                        strokeWidth={2.6}
+                        color={colors.success}
+                      />
+                    ) : null}
+                    <Text
+                      style={[
+                        styles.helperText,
+                        {
+                          color:
+                            placeName.trim().length >= 3
+                              ? colors.success
+                              : colors.textMuted,
+                        },
+                      ]}
+                    >
+                      {placeName.trim().length >= 3
+                        ? "Name is ready"
+                        : "Minimum 3 characters"}
+                    </Text>
+                  </View>
+                </View>
+
+                {/* Category Grid */}
+                <View style={styles.field}>
+                  <View style={styles.labelRow}>
+                    <Text style={[styles.label, { color: colors.text }]}>
+                      Category
+                    </Text>
+                    {selectedCategory ? (
+                      <Text style={[styles.selectedHint, { color: accentBg }]}>
+                        {selectedCategory.name}
+                      </Text>
+                    ) : null}
+                  </View>
+
+                  {categoriesLoading ? (
+                    <View style={styles.inlineLoading}>
+                      <ActivityIndicator size="small" color={accentBg} />
+                      <Text
+                        style={[
+                          styles.inlineLoadingText,
+                          { color: colors.textMuted },
+                        ]}
+                      >
+                        Loading categories...
+                      </Text>
+                    </View>
+                  ) : (
+                    <View style={styles.gridTwo}>
+                      {categories.map((cat) => {
+                        const selected = cat.id === categoryId;
+                        return (
+                          <View key={cat.id} style={styles.gridItemHalf}>
+                            <ScalePressable
+                              onPress={() => setCategoryId(cat.id)}
+                              style={[
+                                styles.choiceTile,
+                                {
+                                  backgroundColor: selected
+                                    ? accentBg
+                                    : colors.surface,
+                                  borderColor: selected
+                                    ? accentBg
+                                    : colors.border,
+                                },
+                              ]}
+                            >
+                              <Text
+                                numberOfLines={1}
+                                style={[
+                                  styles.choiceText,
+                                  {
+                                    color: selected
+                                      ? accentFg
+                                      : colors.textSecondary,
+                                    fontWeight: selected ? "700" : "600",
+                                  },
+                                ]}
+                              >
+                                {cat.name}
+                              </Text>
+                              {selected ? (
+                                <Check
+                                  size={15}
+                                  strokeWidth={2.6}
+                                  color={accentFg}
+                                />
+                              ) : null}
+                            </ScalePressable>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  )}
+                </View>
+
+                {/* Description + Quick Vibe Boosters */}
+                <View style={styles.field}>
+                  <View style={styles.labelRow}>
+                    <Text style={[styles.label, { color: colors.text }]}>
+                      Description
+                    </Text>
+                    <Text style={[styles.counter, { color: colors.textMuted }]}>
+                      {description.length}/500
+                    </Text>
+                  </View>
+
+                  <View
+                    style={[
+                      styles.descCard,
+                      {
+                        backgroundColor: colors.surface,
+                        borderColor:
+                          focusedField === "desc" ? accentBg : colors.border,
+                      },
+                    ]}
+                  >
+                    <TextInput
+                      value={description}
+                      onChangeText={setDescription}
+                      onFocus={() => setFocusedField("desc")}
+                      onBlur={() => setFocusedField(null)}
+                      placeholder="What makes this place worth visiting? Share the vibe, specialties, or best time to go..."
+                      placeholderTextColor={colors.textMuted}
+                      multiline
+                      maxLength={500}
+                      textAlignVertical="top"
+                      style={[styles.textareaInner, { color: colors.text }]}
+                    />
+
+                    {/* 20-char Live Readiness Bar */}
+                    <View
+                      style={[
+                        styles.descMeterTrack,
+                        { backgroundColor: colors.background },
+                      ]}
+                    >
+                      <View
+                        style={[
+                          styles.descMeterFill,
+                          {
+                            width: `${Math.round(descProgress * 100)}%`,
+                            backgroundColor:
+                              descProgress >= 1 ? colors.success : accentBg,
+                          },
+                        ]}
+                      />
+                    </View>
+                  </View>
+
+                  <View style={styles.statusRow}>
+                    {description.trim().length >= 20 ? (
+                      <Check
+                        size={13}
+                        strokeWidth={2.6}
+                        color={colors.success}
+                      />
+                    ) : null}
+                    <Text
+                      style={[
+                        styles.helperText,
+                        {
+                          color:
+                            description.trim().length >= 20
+                              ? colors.success
+                              : colors.textMuted,
+                        },
+                      ]}
+                    >
+                      {description.trim().length >= 20
+                        ? "Detailed description ready"
+                        : `${Math.max(0, 20 - description.trim().length)} more characters to continue`}
+                    </Text>
+                  </View>
+
+                  {/* Quick Highlight Chips */}
+                  <View style={styles.vibeWrap}>
+                    {VIBE_CHIPS.map((chip) => {
+                      const used = description
+                        .toLowerCase()
+                        .includes(chip.toLowerCase());
+                      return (
+                        <Pressable
+                          key={chip}
+                          onPress={() => handleToggleVibeChip(chip)}
+                          style={({ pressed }) => [
+                            styles.vibeChip,
+                            {
+                              backgroundColor: used
+                                ? colors.successSubtle
+                                : colors.surface,
+                              borderColor: used
+                                ? colors.success
+                                : colors.border,
+                              opacity: pressed ? 0.75 : 1,
+                            },
+                          ]}
+                        >
+                          {used ? (
+                            <Check
+                              size={11}
+                              strokeWidth={2.6}
+                              color={colors.success}
+                            />
+                          ) : (
+                            <Sparkles
+                              size={11}
+                              strokeWidth={2}
+                              color={colors.iconMuted}
+                            />
+                          )}
+                          <Text
+                            style={[
+                              styles.vibeChipText,
+                              {
+                                color: used
+                                  ? colors.success
+                                  : colors.textSecondary,
+                              },
+                            ]}
+                          >
+                            {chip}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+
+                {/* Price Range */}
+                <View style={styles.field}>
+                  <View style={styles.labelRow}>
+                    <Text style={[styles.label, { color: colors.text }]}>
+                      Price range
+                    </Text>
+                    <Text style={[styles.counter, { color: colors.textMuted }]}>
+                      Optional
+                    </Text>
+                  </View>
+
+                  <View style={styles.gridTwo}>
+                    {PRICE_OPTIONS.map((price) => {
+                      const selected = priceRange === price.value;
+                      return (
+                        <View key={price.value} style={styles.gridItemHalf}>
+                          <ScalePressable
+                            onPress={() =>
+                              setPriceRange(selected ? "" : price.value)
+                            }
+                            style={[
+                              styles.priceTile,
+                              {
+                                backgroundColor: selected
+                                  ? accentBg
+                                  : colors.surface,
+                                borderColor: selected
+                                  ? accentBg
+                                  : colors.border,
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.priceSymbol,
+                                { color: selected ? accentFg : colors.text },
+                              ]}
+                            >
+                              {price.symbol}
+                            </Text>
+                            <Text
+                              style={[
+                                styles.priceLabel,
+                                {
+                                  color: selected
+                                    ? accentFg
+                                    : colors.textSecondary,
+                                  fontWeight: selected ? "700" : "500",
+                                },
+                              ]}
+                            >
+                              {price.label}
+                            </Text>
+                          </ScalePressable>
+                        </View>
+                      );
+                    })}
+                  </View>
+                </View>
+              </View>
+            ) : null}
+
+            {/* ================= STEP 2: LOCATION ================= */}
+            {step === 2 ? (
+              <View style={styles.stepBody}>
+                {/* Action Cards */}
+                <View style={styles.locActionsRow}>
+                  <View style={styles.flex}>
+                    <ScalePressable
+                      onPress={handleUseCurrentLocation}
+                      disabled={detectingGps}
+                      style={[
+                        styles.locActionCard,
+                        {
+                          backgroundColor: accentBg,
+                          borderColor: accentBg,
+                          opacity: detectingGps ? 0.65 : 1,
+                        },
+                      ]}
+                    >
+                      {detectingGps ? (
+                        <ActivityIndicator size="small" color={accentFg} />
+                      ) : (
+                        <LocateFixed
+                          size={20}
+                          strokeWidth={2.1}
+                          color={accentFg}
+                        />
+                      )}
+                      <Text
+                        style={[styles.locActionTitle, { color: accentFg }]}
+                      >
+                        {detectingGps ? "Detecting..." : "Current GPS"}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.locActionSub,
+                          { color: accentFg, opacity: 0.78 },
+                        ]}
+                      >
+                        Instant pin drop
+                      </Text>
+                    </ScalePressable>
+                  </View>
+
+                  <View style={styles.flex}>
+                    <ScalePressable
+                      onPress={openMapModal}
+                      style={[
+                        styles.locActionCard,
+                        {
+                          backgroundColor: colors.surface,
+                          borderColor: colors.border,
+                        },
+                      ]}
+                    >
+                      <MapPin size={20} strokeWidth={2.1} color={accentBg} />
+                      <Text
+                        style={[styles.locActionTitle, { color: colors.text }]}
+                      >
+                        Pin on Map
+                      </Text>
+                      <Text
+                        style={[
+                          styles.locActionSub,
+                          { color: colors.textMuted },
+                        ]}
+                      >
+                        Full-screen picker
+                      </Text>
+                    </ScalePressable>
+                  </View>
+                </View>
+
+                {/* Live Address Search */}
+                <View style={styles.field}>
+                  <Text style={[styles.label, { color: colors.text }]}>
+                    Search address
+                  </Text>
+
+                  <View
+                    style={[
+                      styles.searchBox,
+                      {
+                        backgroundColor: colors.surface,
+                        borderColor:
+                          focusedField === "search" ? accentBg : colors.border,
+                      },
+                    ]}
+                  >
+                    <Search
+                      size={17}
+                      strokeWidth={2}
+                      color={colors.iconMuted}
+                    />
+                    <TextInput
+                      value={searchQuery}
+                      onChangeText={setSearchQuery}
+                      onFocus={() => setFocusedField("search")}
+                      onBlur={() => setFocusedField(null)}
+                      placeholder="Search city, neighborhood, or landmark..."
+                      placeholderTextColor={colors.textMuted}
+                      returnKeyType="search"
+                      style={[styles.searchInput, { color: colors.text }]}
+                    />
+                    {searchingLocation ? (
+                      <ActivityIndicator size="small" color={accentBg} />
+                    ) : searchQuery.length > 0 ? (
+                      <Pressable
+                        onPress={() => {
+                          setSearchQuery("");
+                          setSearchResults([]);
+                        }}
+                        hitSlop={10}
+                      >
+                        <X
+                          size={16}
+                          strokeWidth={2.2}
+                          color={colors.iconMuted}
+                        />
+                      </Pressable>
+                    ) : null}
+                  </View>
+
+                  {searchResults.length > 0 ? (
+                    <View
+                      style={[
+                        styles.searchDropdown,
+                        {
+                          backgroundColor: colors.surface,
+                          borderColor: colors.border,
+                        },
+                      ]}
+                    >
+                      {searchResults.map((item, idx) => (
+                        <Pressable
+                          key={`${item.displayName ?? item.display_name ?? idx}-${idx}`}
+                          onPress={() => selectLocation(item)}
+                          style={({ pressed }) => [
+                            styles.searchResultRow,
+                            {
+                              borderBottomColor: colors.border,
+                              borderBottomWidth:
+                                idx === searchResults.length - 1
+                                  ? 0
+                                  : StyleSheet.hairlineWidth,
+                              backgroundColor: pressed
+                                ? colors.surfacePressed
+                                : "transparent",
+                            },
+                          ]}
+                        >
+                          <MapPin size={16} strokeWidth={2} color={accentBg} />
+                          <View style={styles.flex}>
+                            <Text
+                              numberOfLines={2}
+                              style={[
+                                styles.searchResultTitle,
+                                { color: colors.text },
+                              ]}
+                            >
+                              {item.displayName ??
+                                item.display_name ??
+                                item.address ??
+                                "Location"}
+                            </Text>
+                          </View>
+                        </Pressable>
+                      ))}
+                    </View>
+                  ) : null}
+                </View>
+
+                {/* Live Mini-Map Preview + Selected Location Details */}
+                {selectedLocation ? (
+                  <View
+                    style={[
+                      styles.selectedLocCard,
+                      {
+                        backgroundColor: colors.surface,
+                        borderColor: colors.border,
+                      },
+                    ]}
+                  >
+                    {/* Non-blocking Live Mini-Map Snapshot */}
+                    <Pressable
+                      onPress={openMapModal}
+                      style={[
+                        styles.miniMapWrap,
+                        { borderBottomColor: colors.border },
+                      ]}
+                    >
+                      <View pointerEvents="none" style={styles.flex}>
+                        <MapLibreMap
+                          style={styles.flex}
+                          mapStyle="https://tiles.openfreemap.org/styles/liberty"
+                          attribution={false}
+                          compass={false}
+                        >
+                          <Camera
+                            ref={miniMapCameraRef}
+                            initialViewState={{
+                              center: [
+                                selectedLocation.longitude,
+                                selectedLocation.latitude,
+                              ],
+                              zoom: 15,
+                            }}
+                          />
+                          <Marker
+                            id="mini-preview-pin"
+                            lngLat={[
+                              selectedLocation.longitude,
+                              selectedLocation.latitude,
+                            ]}
+                          >
+                            <View style={styles.mapPinWrap}>
+                              <MapPin
+                                size={32}
+                                color={BRAND_BLUE}
+                                fill="#FFFFFF"
+                                strokeWidth={2.2}
+                              />
+                            </View>
+                          </Marker>
+                        </MapLibreMap>
+                      </View>
+
+                      <View style={styles.adjustPinPill}>
+                        <MapPin size={12} strokeWidth={2.3} color="#FFFFFF" />
+                        <Text style={styles.adjustPinText}>Adjust Pin</Text>
+                      </View>
+                    </Pressable>
+
+                    <View style={styles.selectedLocBody}>
+                      <View style={styles.selectedLocHeader}>
+                        <View style={styles.selectedLocBadge}>
+                          <CheckCircle2
+                            size={14}
+                            strokeWidth={2.2}
+                            color={colors.success}
+                          />
+                          <Text
+                            style={[
+                              styles.selectedLocEyebrow,
+                              { color: colors.textMuted },
+                            ]}
+                          >
+                            PINNED LOCATION
+                          </Text>
+                        </View>
+
+                        <Pressable
+                          onPress={() => setManualMode((prev) => !prev)}
+                          style={[
+                            styles.editSmallPill,
+                            {
+                              backgroundColor: colors.background,
+                              borderColor: colors.border,
+                            },
+                          ]}
+                        >
+                          <Pencil
+                            size={12}
+                            strokeWidth={2.1}
+                            color={accentBg}
+                          />
+                          <Text
+                            style={[styles.editSmallText, { color: accentBg }]}
+                          >
+                            {manualMode ? "Done" : "Edit Text"}
+                          </Text>
+                        </Pressable>
+                      </View>
+
+                      {manualMode ? (
+                        <View style={styles.manualGrid}>
+                          <View style={styles.manualField}>
+                            <Text
+                              style={[
+                                styles.manualLabel,
+                                { color: colors.textMuted },
+                              ]}
+                            >
+                              Address
+                            </Text>
+                            <TextInput
+                              value={selectedLocation.displayName}
+                              onChangeText={(value) =>
+                                setSelectedLocation((cur) =>
+                                  cur ? { ...cur, displayName: value } : cur,
+                                )
+                              }
+                              placeholder="Street or area"
+                              placeholderTextColor={colors.textMuted}
+                              style={[
+                                styles.manualInput,
+                                {
+                                  backgroundColor: colors.background,
+                                  color: colors.text,
+                                  borderColor: colors.border,
+                                },
+                              ]}
+                            />
+                          </View>
+
+                          <View style={styles.twoCol}>
+                            <View style={[styles.manualField, styles.flex]}>
+                              <Text
+                                style={[
+                                  styles.manualLabel,
+                                  { color: colors.textMuted },
+                                ]}
+                              >
+                                City
+                              </Text>
+                              <TextInput
+                                value={selectedLocation.city}
+                                onChangeText={(value) =>
+                                  setSelectedLocation((cur) =>
+                                    cur ? { ...cur, city: value } : cur,
+                                  )
+                                }
+                                placeholder="City"
+                                placeholderTextColor={colors.textMuted}
+                                style={[
+                                  styles.manualInput,
+                                  {
+                                    backgroundColor: colors.background,
+                                    color: colors.text,
+                                    borderColor: colors.border,
+                                  },
+                                ]}
+                              />
+                            </View>
+
+                            <View style={[styles.manualField, styles.flex]}>
+                              <Text
+                                style={[
+                                  styles.manualLabel,
+                                  { color: colors.textMuted },
+                                ]}
+                              >
+                                State
+                              </Text>
+                              <TextInput
+                                value={selectedLocation.state}
+                                onChangeText={(value) =>
+                                  setSelectedLocation((cur) =>
+                                    cur ? { ...cur, state: value } : cur,
+                                  )
+                                }
+                                placeholder="State"
+                                placeholderTextColor={colors.textMuted}
+                                style={[
+                                  styles.manualInput,
+                                  {
+                                    backgroundColor: colors.background,
+                                    color: colors.text,
+                                    borderColor: colors.border,
+                                  },
+                                ]}
+                              />
+                            </View>
+                          </View>
+
+                          <View style={styles.manualField}>
+                            <Text
+                              style={[
+                                styles.manualLabel,
+                                { color: colors.textMuted },
+                              ]}
+                            >
+                              Country
+                            </Text>
+                            <TextInput
+                              value={selectedLocation.country}
+                              onChangeText={(value) =>
+                                setSelectedLocation((cur) =>
+                                  cur ? { ...cur, country: value } : cur,
+                                )
+                              }
+                              placeholder="Country"
+                              placeholderTextColor={colors.textMuted}
+                              style={[
+                                styles.manualInput,
+                                {
+                                  backgroundColor: colors.background,
+                                  color: colors.text,
+                                  borderColor: colors.border,
+                                },
+                              ]}
+                            />
+                          </View>
+                        </View>
+                      ) : (
+                        <>
+                          <Text
+                            style={[
+                              styles.selectedLocTitle,
+                              { color: colors.text },
+                            ]}
+                          >
+                            {selectedLocation.displayName}
+                          </Text>
+
+                          <Text
+                            style={[
+                              styles.selectedLocMeta,
+                              { color: colors.textSecondary },
+                            ]}
+                          >
+                            {[
+                              selectedLocation.city,
+                              selectedLocation.state,
+                              selectedLocation.country,
+                            ]
+                              .filter(Boolean)
+                              .join(", ")}
+                          </Text>
+                        </>
+                      )}
+
+                      <View
+                        style={[
+                          styles.coordsBadge,
+                          {
+                            backgroundColor: colors.background,
+                            borderColor: colors.border,
+                          },
+                        ]}
+                      >
+                        <Compass
+                          size={12}
+                          strokeWidth={2}
+                          color={colors.textMuted}
+                        />
+                        <Text
+                          style={[
+                            styles.coordsText,
+                            { color: colors.textMuted },
+                          ]}
+                        >
+                          {selectedLocation.latitude.toFixed(5)},{" "}
+                          {selectedLocation.longitude.toFixed(5)}
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+                ) : null}
+              </View>
+            ) : null}
+
+            {/* ================= STEP 3: PHOTO STUDIO ================= */}
+            {step === 3 ? (
+              <View style={styles.stepBody} onLayout={handleCarouselLayout}>
+                <View style={styles.photoActionRow}>
+                  <View style={styles.flex}>
+                    <ScalePressable
+                      onPress={handlePickFromGallery}
+                      disabled={newImages.length >= MAX_IMAGES}
+                      style={[
+                        styles.photoSourceBtn,
+                        {
+                          backgroundColor: accentBg,
+                          borderColor: accentBg,
+                          opacity: newImages.length >= MAX_IMAGES ? 0.4 : 1,
+                        },
+                      ]}
+                    >
+                      <ImagePlus size={18} strokeWidth={2.1} color={accentFg} />
+                      <Text
+                        style={[styles.photoSourceText, { color: accentFg }]}
+                      >
+                        Photo Library
+                      </Text>
+                    </ScalePressable>
+                  </View>
+
+                  <View style={styles.flex}>
+                    <ScalePressable
+                      onPress={handleTakePhoto}
+                      disabled={newImages.length >= MAX_IMAGES}
+                      style={[
+                        styles.photoSourceBtn,
+                        {
+                          backgroundColor: colors.surface,
+                          borderColor: colors.border,
+                          opacity: newImages.length >= MAX_IMAGES ? 0.4 : 1,
+                        },
+                      ]}
+                    >
+                      <CameraIcon
+                        size={18}
+                        strokeWidth={2}
+                        color={colors.icon}
+                      />
+                      <Text
+                        style={[styles.photoSourceText, { color: colors.text }]}
+                      >
+                        Camera
+                      </Text>
+                    </ScalePressable>
+                  </View>
+                </View>
+
+                {newImages.length > 0 ? (
+                  <View style={styles.photoStageWrap}>
+                    <View
+                      style={[
+                        styles.photoStage,
+                        {
+                          height: photoHeight,
+                          backgroundColor: colors.surface,
+                          borderColor: colors.border,
+                        },
+                      ]}
+                    >
+                      <ScrollView
+                        ref={photoScrollRef}
+                        horizontal
+                        pagingEnabled
+                        showsHorizontalScrollIndicator={false}
+                        decelerationRate="fast"
+                        scrollEventThrottle={16}
+                        onScroll={handlePhotoScroll}
+                      >
+                        {newImages.map((img) => (
+                          <Image
+                            key={img.id}
+                            source={{ uri: img.uri }}
+                            style={{
+                              width: carouselWidth,
+                              height: photoHeight,
+                              resizeMode: "cover",
+                            }}
+                          />
+                        ))}
+                      </ScrollView>
+
+                      {/* Top Overlay */}
+                      <View
+                        pointerEvents="box-none"
+                        style={styles.stageTopControls}
+                      >
+                        <View style={styles.stagePill}>
+                          <Text style={styles.stagePillText}>
+                            {photoIndex + 1} / {newImages.length}
+                          </Text>
+                        </View>
+
+                        <Pressable
+                          onPress={() => handleRemovePhoto(photoIndex)}
+                          hitSlop={8}
+                          accessibilityLabel="Remove photo"
+                          style={styles.stageTrashBtn}
+                        >
+                          <Trash2 size={15} strokeWidth={2.2} color="#FFFFFF" />
+                        </Pressable>
+                      </View>
+
+                      {/* Bottom Controls: Cover + Reorder */}
+                      <View
+                        pointerEvents="box-none"
+                        style={styles.stageBottomControls}
+                      >
+                        {photoIndex === 0 ? (
+                          <View
+                            style={[
+                              styles.coverTag,
+                              { backgroundColor: accentBg },
+                            ]}
+                          >
+                            <Star
+                              size={11}
+                              strokeWidth={2.2}
+                              color={STAR_YELLOW}
+                              fill={STAR_YELLOW}
+                            />
+                            <Text
+                              style={[styles.coverTagText, { color: accentFg }]}
+                            >
+                              Cover Photo
+                            </Text>
+                          </View>
+                        ) : (
+                          <Pressable
+                            onPress={() => handleMakeCover(photoIndex)}
+                            style={styles.makeCoverBtn}
+                          >
+                            <Text style={styles.makeCoverText}>
+                              Set as Cover
+                            </Text>
+                          </Pressable>
+                        )}
+
+                        {newImages.length > 1 ? (
+                          <View style={styles.reorderGroup}>
+                            <Pressable
+                              disabled={photoIndex === 0}
+                              onPress={() => handleMovePhoto(photoIndex, -1)}
+                              hitSlop={6}
+                              style={[
+                                styles.reorderBtn,
+                                photoIndex === 0 && styles.reorderDisabled,
+                              ]}
+                            >
+                              <ChevronLeft size={16} color="#FFFFFF" />
+                            </Pressable>
+                            <Pressable
+                              disabled={photoIndex === newImages.length - 1}
+                              onPress={() => handleMovePhoto(photoIndex, 1)}
+                              hitSlop={6}
+                              style={[
+                                styles.reorderBtn,
+                                photoIndex === newImages.length - 1 &&
+                                  styles.reorderDisabled,
+                              ]}
+                            >
+                              <ChevronRight size={16} color="#FFFFFF" />
+                            </Pressable>
+                          </View>
+                        ) : null}
+                      </View>
+                    </View>
+
+                    {/* Interactive Thumbnail Rail */}
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={styles.thumbStrip}
+                    >
+                      {newImages.map((img, idx) => {
+                        const active = idx === photoIndex;
+                        return (
+                          <Pressable
+                            key={img.id}
+                            onPress={() => {
+                              setPhotoIndex(idx);
+                              photoScrollRef.current?.scrollTo({
+                                x: idx * carouselWidth,
+                                animated: true,
+                              });
+                            }}
+                            style={[
+                              styles.thumbWrap,
+                              {
+                                borderColor: active ? accentBg : colors.border,
+                                borderWidth: active
+                                  ? 2
+                                  : StyleSheet.hairlineWidth,
+                              },
+                            ]}
+                          >
+                            <Image
+                              source={{ uri: img.uri }}
+                              style={styles.thumbImg}
+                            />
+                            {idx === 0 ? (
+                              <View style={styles.thumbCoverBadge}>
+                                <Star
+                                  size={9}
+                                  color={STAR_YELLOW}
+                                  fill={STAR_YELLOW}
+                                />
+                              </View>
+                            ) : null}
+                          </Pressable>
+                        );
+                      })}
+                    </ScrollView>
+                  </View>
+                ) : (
+                  <ScalePressable
+                    onPress={handlePickFromGallery}
+                    style={[
+                      styles.emptyDropzone,
+                      {
+                        backgroundColor: colors.surface,
+                        borderColor: colors.borderStrong,
+                      },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.emptyDropIcon,
+                        {
+                          backgroundColor: colors.background,
+                          borderColor: colors.border,
+                        },
+                      ]}
+                    >
+                      <ImagePlus size={26} strokeWidth={1.7} color={accentBg} />
+                    </View>
+                    <Text
+                      style={[styles.emptyDropTitle, { color: colors.text }]}
+                    >
+                      Add up to {MAX_IMAGES} photos
+                    </Text>
+                    <Text
+                      style={[styles.emptyDropSub, { color: colors.textMuted }]}
+                    >
+                      Places with 3+ crisp photos get discovered far more often.
+                    </Text>
+                  </ScalePressable>
+                )}
+
+                {/* Collapsible Photo Tips Card */}
+                <Pressable
+                  onPress={() => setShowPhotoTips((prev) => !prev)}
+                  style={[
+                    styles.tipsCard,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
+                  <View style={styles.tipsHeader}>
+                    <View style={styles.tipsLeft}>
+                      <Sparkles size={14} strokeWidth={2.2} color={accentBg} />
+                      <Text style={[styles.tipsTitle, { color: colors.text }]}>
+                        Photo guidelines ({newImages.length}/{MAX_IMAGES})
+                      </Text>
+                    </View>
+                    {showPhotoTips ? (
+                      <ChevronUp size={16} color={colors.iconMuted} />
+                    ) : (
+                      <ChevronDown size={16} color={colors.iconMuted} />
+                    )}
+                  </View>
+
+                  {showPhotoTips ? (
+                    <Text
+                      style={[styles.tipsBody, { color: colors.textSecondary }]}
+                    >
+                      • Lead with a clear exterior or wide atmosphere shot.
+                      {"\n"}• Natural daylight makes colors look crisp in both
+                      Light & Dark mode.{"\n"}• JPG, PNG, or WEBP up to 5 MB per
+                      photo.
+                    </Text>
+                  ) : null}
+                </Pressable>
+              </View>
+            ) : null}
+
+            {/* ================= STEP 4: LIVE PREVIEW & PUBLISH ================= */}
+            {step === 4 ? (
+              <View style={styles.stepBody}>
+                {/* Interactive Live Feed Card Preview */}
+                <View
+                  onLayout={handlePreviewCardLayout}
+                  style={[
+                    styles.previewCard,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.previewMedia,
+                      {
+                        height: previewMediaHeight,
+                        backgroundColor: colors.background,
+                      },
+                    ]}
+                  >
+                    {newImages.length > 0 ? (
+                      <>
+                        <ScrollView
+                          horizontal
+                          pagingEnabled
+                          nestedScrollEnabled
+                          showsHorizontalScrollIndicator={false}
+                          scrollEventThrottle={16}
+                          onScroll={handlePreviewPhotoScroll}
+                        >
+                          {newImages.map((img) => (
+                            <Image
+                              key={img.id}
+                              source={{ uri: img.uri }}
+                              style={{
+                                width: previewCardWidth,
+                                height: previewMediaHeight,
+                                resizeMode: "cover",
+                              }}
+                            />
+                          ))}
+                        </ScrollView>
+
+                        {newImages.length > 1 ? (
+                          <View
+                            pointerEvents="none"
+                            style={styles.previewDotsRow}
+                          >
+                            {newImages.map((img, idx) => (
+                              <View
+                                key={img.id}
+                                style={[
+                                  styles.previewDot,
+                                  idx === previewPhotoIndex &&
+                                    styles.previewDotActive,
+                                ]}
+                              />
+                            ))}
+                          </View>
+                        ) : null}
+                      </>
+                    ) : (
+                      <View style={styles.previewNoImg}>
+                        <MapPin
+                          size={28}
+                          strokeWidth={1.6}
+                          color={colors.iconMuted}
+                        />
+                        <Text
+                          style={[
+                            styles.previewNoImgText,
+                            { color: colors.textMuted },
+                          ]}
+                        >
+                          No cover photo added
+                        </Text>
+                      </View>
+                    )}
+
+                    {selectedCategory?.name ? (
+                      <View style={styles.previewCatPill}>
+                        <Text style={styles.previewCatText}>
+                          {selectedCategory.name}
+                        </Text>
+                      </View>
+                    ) : null}
+
+                    <View style={styles.previewRatingPill}>
+                      <Star
+                        size={11}
+                        strokeWidth={2}
+                        color={STAR_YELLOW}
+                        fill={STAR_YELLOW}
+                      />
+                      <Text style={styles.previewRatingText}>New</Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.previewContent}>
+                    <View style={styles.previewTitleRow}>
+                      <Text
+                        numberOfLines={2}
+                        style={[styles.previewName, { color: colors.text }]}
+                      >
+                        {placeName.trim()}
+                      </Text>
+                      {selectedPriceMeta ? (
+                        <View
+                          style={[
+                            styles.previewPriceChip,
+                            {
+                              backgroundColor: colors.background,
+                              borderColor: colors.border,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.previewPriceText,
+                              { color: colors.text },
+                            ]}
+                          >
+                            {selectedPriceMeta.symbol} {selectedPriceMeta.label}
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
+
+                    {selectedLocation ? (
+                      <View style={styles.previewLocRow}>
+                        <MapPin
+                          size={13}
+                          strokeWidth={2}
+                          color={colors.textMuted}
+                        />
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.previewLocText,
+                            { color: colors.textMuted },
+                          ]}
+                        >
+                          {[
+                            selectedLocation.city,
+                            selectedLocation.state,
+                            selectedLocation.country,
+                          ]
+                            .filter(Boolean)
+                            .join(", ") || selectedLocation.displayName}
+                        </Text>
+                      </View>
+                    ) : null}
+
+                    <Text
+                      numberOfLines={3}
+                      style={[
+                        styles.previewDesc,
+                        { color: colors.textSecondary },
+                      ]}
+                    >
+                      {description.trim()}
+                    </Text>
+                  </View>
+                </View>
+
+                {/* Readiness Checklist with Quick Edit */}
+                <View
+                  style={[
+                    styles.summaryGroup,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
+                  <Pressable
+                    onPress={() => goToStep(1)}
+                    style={({ pressed }) => [
+                      styles.summaryRow,
+                      pressed && { backgroundColor: colors.surfacePressed },
+                    ]}
+                  >
+                    <CheckCircle2
+                      size={18}
+                      strokeWidth={2.1}
+                      color={colors.success}
+                    />
+                    <View style={styles.flex}>
+                      <Text
+                        style={[
+                          styles.summaryLabel,
+                          { color: colors.textMuted },
+                        ]}
+                      >
+                        DETAILS
+                      </Text>
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.summaryValue, { color: colors.text }]}
+                      >
+                        {selectedCategory?.name ?? "No category"}
+                        {selectedPriceMeta
+                          ? ` · ${selectedPriceMeta.label}`
+                          : ""}
+                      </Text>
+                    </View>
+                    <Text style={[styles.summaryEdit, { color: accentBg }]}>
+                      Edit
+                    </Text>
+                  </Pressable>
+
+                  <View
+                    style={[
+                      styles.summaryDivider,
+                      { backgroundColor: colors.border },
+                    ]}
+                  />
+
+                  <Pressable
+                    onPress={() => goToStep(2)}
+                    style={({ pressed }) => [
+                      styles.summaryRow,
+                      pressed && { backgroundColor: colors.surfacePressed },
+                    ]}
+                  >
+                    <CheckCircle2
+                      size={18}
+                      strokeWidth={2.1}
+                      color={colors.success}
+                    />
+                    <View style={styles.flex}>
+                      <Text
+                        style={[
+                          styles.summaryLabel,
+                          { color: colors.textMuted },
+                        ]}
+                      >
+                        LOCATION
+                      </Text>
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.summaryValue, { color: colors.text }]}
+                      >
+                        {selectedLocation?.displayName || "Not selected"}
+                      </Text>
+                    </View>
+                    <Text style={[styles.summaryEdit, { color: accentBg }]}>
+                      Edit
+                    </Text>
+                  </Pressable>
+
+                  <View
+                    style={[
+                      styles.summaryDivider,
+                      { backgroundColor: colors.border },
+                    ]}
+                  />
+
+                  <Pressable
+                    onPress={() => goToStep(3)}
+                    style={({ pressed }) => [
+                      styles.summaryRow,
+                      pressed && { backgroundColor: colors.surfacePressed },
+                    ]}
+                  >
+                    <CheckCircle2
+                      size={18}
+                      strokeWidth={2.1}
+                      color={
+                        newImages.length > 0 ? colors.success : colors.iconMuted
+                      }
+                    />
+                    <View style={styles.flex}>
+                      <Text
+                        style={[
+                          styles.summaryLabel,
+                          { color: colors.textMuted },
+                        ]}
+                      >
+                        PHOTOS
+                      </Text>
+                      <Text
+                        style={[styles.summaryValue, { color: colors.text }]}
+                      >
+                        {newImages.length > 0
+                          ? `${newImages.length} ${
+                              newImages.length === 1 ? "photo" : "photos"
+                            } ready`
+                          : "No photos added (optional)"}
+                      </Text>
+                    </View>
+                    <Text style={[styles.summaryEdit, { color: accentBg }]}>
+                      {newImages.length > 0 ? "Manage" : "Add"}
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : null}
+          </Animated.View>
+
+          {/* Step Navigation Bar */}
+          <View style={styles.stepFooter}>
+            {step > 1 ? (
+              <ScalePressable
+                onPress={handleBack}
+                disabled={isPublishing}
+                style={[
+                  styles.backStepBtn,
+                  {
+                    backgroundColor: colors.surface,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                <ArrowLeft size={17} strokeWidth={2.2} color={colors.text} />
+                <Text style={[styles.backStepText, { color: colors.text }]}>
+                  Back
+                </Text>
+              </ScalePressable>
+            ) : null}
+
+            <View style={styles.flex}>
+              {step < 4 ? (
+                <ScalePressable
+                  onPress={handleNext}
+                  disabled={
+                    (step === 1 && !canContinueStep1) ||
+                    (step === 2 && !canContinueStep2)
+                  }
+                  style={[
+                    styles.primaryStepBtn,
+                    {
+                      backgroundColor: accentBg,
+                      opacity:
+                        (step === 1 && !canContinueStep1) ||
+                        (step === 2 && !canContinueStep2)
+                          ? 0.36
+                          : 1,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.primaryStepText, { color: accentFg }]}>
+                    {step === 3 && newImages.length === 0
+                      ? "Skip for Now"
+                      : "Continue"}
+                  </Text>
+                  <ArrowRight size={17} strokeWidth={2.2} color={accentFg} />
+                </ScalePressable>
+              ) : (
+                <ScalePressable
+                  onPress={handlePublish}
+                  disabled={isPublishing}
+                  style={[
+                    styles.primaryStepBtn,
+                    {
+                      backgroundColor: accentBg,
+                      opacity: isPublishing ? 0.6 : 1,
+                    },
+                  ]}
+                >
+                  <Send size={16} strokeWidth={2.2} color={accentFg} />
+                  <Text style={[styles.primaryStepText, { color: accentFg }]}>
+                    Publish Place
+                  </Text>
+                </ScalePressable>
+              )}
+            </View>
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+
+      {/* ================= FULL-SCREEN MAP PICKER MODAL ================= */}
+      <Modal
+        visible={mapVisible}
+        animationType="slide"
+        presentationStyle="fullScreen"
+        onRequestClose={() => setMapVisible(false)}
+      >
+        <View style={[styles.mapModal, { backgroundColor: colors.background }]}>
+          <MapLibreMap
+            style={styles.flex}
+            mapStyle="https://tiles.openfreemap.org/styles/liberty"
+            onPress={handleMapPress}
+            attribution
+            compass
+          >
+            <Camera
+              ref={mapCameraRef}
+              initialViewState={{
+                center: mapCenter,
+                zoom: mapZoom,
+              }}
+            />
+
+            {markerPosition ? (
+              <Marker
+                id="add-place-pin"
+                lngLat={[markerPosition[1], markerPosition[0]]}
+              >
+                <View style={styles.mapPinWrap}>
+                  <MapPin
+                    size={40}
+                    color={BRAND_BLUE}
+                    fill="#FFFFFF"
+                    strokeWidth={2.2}
+                  />
+                </View>
+              </Marker>
+            ) : null}
+          </MapLibreMap>
+
+          {/* Floating Map Search Header */}
+          <View
+            pointerEvents="box-none"
+            style={[
+              styles.mapTopOverlay,
+              { top: Math.max(insets.top, 12) + 4 },
+            ]}
+          >
+            <View
+              style={[
+                styles.mapSearchCard,
+                {
+                  backgroundColor: colors.background,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              <View style={styles.mapSearchTopRow}>
+                <Pressable
+                  onPress={() => setMapVisible(false)}
+                  hitSlop={8}
+                  accessibilityLabel="Close map"
+                  style={({ pressed }) => [
+                    styles.mapIconBtn,
+                    {
+                      backgroundColor: pressed
+                        ? colors.surfacePressed
+                        : colors.surface,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
+                  <X size={18} strokeWidth={2.2} color={colors.text} />
+                </Pressable>
+
+                <View
+                  style={[
+                    styles.mapSearchInputBox,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
+                  <Search size={16} strokeWidth={2} color={colors.iconMuted} />
+                  <TextInput
+                    value={mapSearchQuery}
+                    onChangeText={setMapSearchQuery}
+                    onSubmitEditing={handleMapSearch}
+                    placeholder="Jump to city or area..."
+                    placeholderTextColor={colors.textMuted}
+                    returnKeyType="search"
+                    style={[styles.mapSearchInput, { color: colors.text }]}
+                  />
+                  {mapSearching ? (
+                    <ActivityIndicator size="small" color={accentBg} />
+                  ) : mapSearchQuery.length > 0 ? (
+                    <Pressable onPress={handleMapSearch} hitSlop={8}>
+                      <ArrowRight
+                        size={16}
+                        strokeWidth={2.3}
+                        color={accentBg}
+                      />
+                    </Pressable>
+                  ) : null}
+                </View>
+
+                <Pressable
+                  onPress={() => setShowCoordInputs((prev) => !prev)}
+                  hitSlop={8}
+                  accessibilityLabel="Toggle coordinates input"
+                  style={({ pressed }) => [
+                    styles.mapIconBtn,
+                    {
+                      backgroundColor: showCoordInputs
+                        ? accentBg
+                        : pressed
+                          ? colors.surfacePressed
+                          : colors.surface,
+                      borderColor: showCoordInputs ? accentBg : colors.border,
+                    },
+                  ]}
+                >
+                  {showCoordInputs ? (
+                    <ChevronUp size={18} color={accentFg} />
+                  ) : (
+                    <ChevronDown size={18} color={colors.icon} />
+                  )}
+                </Pressable>
+              </View>
+
+              {showCoordInputs ? (
+                <View style={styles.coordBar}>
+                  <TextInput
+                    value={latitudeInput}
+                    onChangeText={setLatitudeInput}
+                    placeholder="Latitude"
+                    placeholderTextColor={colors.textMuted}
+                    keyboardType="numbers-and-punctuation"
+                    style={[
+                      styles.coordField,
+                      {
+                        backgroundColor: colors.surface,
+                        color: colors.text,
+                        borderColor: colors.border,
+                      },
+                    ]}
+                  />
+                  <TextInput
+                    value={longitudeInput}
+                    onChangeText={setLongitudeInput}
+                    placeholder="Longitude"
+                    placeholderTextColor={colors.textMuted}
+                    keyboardType="numbers-and-punctuation"
+                    style={[
+                      styles.coordField,
+                      {
+                        backgroundColor: colors.surface,
+                        color: colors.text,
+                        borderColor: colors.border,
+                      },
+                    ]}
+                  />
+                  <Pressable
+                    onPress={handleApplyCoordinates}
+                    style={[styles.coordGoBtn, { backgroundColor: accentBg }]}
+                  >
+                    <Text style={[styles.coordGoText, { color: accentFg }]}>
+                      Go
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : null}
             </View>
           </View>
 
-          {step === 1 && renderStep1()}
-          {step === 2 && renderStep2()}
-          {step === 3 && renderStep3()}
-          {step === 4 && renderStep4()}
-        </ScrollView>
-      </KeyboardAvoidingView>
+          {/* GPS Recenter FAB */}
+          <Pressable
+            onPress={centerMapOnGps}
+            accessibilityLabel="Center on my location"
+            style={({ pressed }) => [
+              styles.gpsFab,
+              {
+                bottom: Math.max(insets.bottom, 14) + 162,
+                backgroundColor: colors.background,
+                borderColor: colors.border,
+                opacity: pressed ? 0.85 : 1,
+              },
+            ]}
+          >
+            <LocateFixed size={19} strokeWidth={2.1} color={colors.icon} />
+          </Pressable>
+
+          {/* Bottom Confirm Dock */}
+          <View
+            style={[
+              styles.mapBottomWrap,
+              { bottom: Math.max(insets.bottom, 14) },
+            ]}
+          >
+            <View
+              style={[
+                styles.mapBottomCard,
+                {
+                  backgroundColor: colors.background,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              <View style={styles.mapAddressRow}>
+                <View
+                  style={[
+                    styles.mapAddressIcon,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
+                  <MapPin size={18} strokeWidth={2.1} color={accentBg} />
+                </View>
+
+                <View style={styles.flex}>
+                  <Text
+                    style={[
+                      styles.mapAddressLabel,
+                      { color: colors.textMuted },
+                    ]}
+                  >
+                    TAP MAP TO MOVE PIN
+                  </Text>
+                  <Text
+                    numberOfLines={2}
+                    style={[styles.mapAddressText, { color: colors.text }]}
+                  >
+                    {reversingPin
+                      ? "Identifying location..."
+                      : mapPreviewAddress ||
+                        "Tap anywhere on the map to drop a pin"}
+                  </Text>
+                </View>
+              </View>
+
+              <Pressable
+                disabled={!markerPosition || reversingPin}
+                onPress={confirmMapLocation}
+                style={({ pressed }) => [
+                  styles.mapConfirmBtn,
+                  {
+                    backgroundColor: accentBg,
+                    opacity:
+                      !markerPosition || reversingPin
+                        ? 0.4
+                        : pressed
+                          ? 0.85
+                          : 1,
+                  },
+                ]}
+              >
+                {reversingPin ? (
+                  <ActivityIndicator size="small" color={accentFg} />
+                ) : (
+                  <Check size={18} strokeWidth={2.4} color={accentFg} />
+                )}
+                <Text style={[styles.mapConfirmText, { color: accentFg }]}>
+                  Confirm This Location
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ================= PUBLISH PROGRESS & CELEBRATION MODAL ================= */}
+      <Modal
+        visible={publishStage !== "idle"}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (publishStage === "success") {
+            handleFinishCelebration("profile");
+          }
+        }}
+      >
+        <View style={styles.publishBackdrop}>
+          <View
+            style={[
+              styles.publishModalCard,
+              {
+                backgroundColor: colors.background,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            {publishStage === "success" ? (
+              <>
+                <Animated.View
+                  style={[
+                    styles.successBadge,
+                    {
+                      backgroundColor: colors.successSubtle,
+                      transform: [{ scale: successScale }],
+                    },
+                  ]}
+                >
+                  <CheckCircle2
+                    size={36}
+                    strokeWidth={2.2}
+                    color={colors.success}
+                  />
+                </Animated.View>
+
+                <Text style={[styles.publishTitle, { color: colors.text }]}>
+                  Published to LocalLens
+                </Text>
+                <Text
+                  style={[styles.publishSub, { color: colors.textSecondary }]}
+                >
+                  {publishedName
+                    ? `"${publishedName}" is live and ready for locals to explore.`
+                    : "Your place is now live on LocalLens."}
+                </Text>
+
+                <View style={styles.celebrationActions}>
+                  {publishedSlug ? (
+                    <ScalePressable
+                      onPress={() => handleFinishCelebration("place")}
+                      style={[
+                        styles.celebrationPrimary,
+                        { backgroundColor: accentBg },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.celebrationPrimaryText,
+                          { color: accentFg },
+                        ]}
+                      >
+                        View Place
+                      </Text>
+                    </ScalePressable>
+                  ) : null}
+
+                  <ScalePressable
+                    onPress={() => handleFinishCelebration("profile")}
+                    style={[
+                      publishedSlug
+                        ? styles.celebrationSecondary
+                        : styles.celebrationPrimary,
+                      publishedSlug
+                        ? {
+                            backgroundColor: colors.surface,
+                            borderColor: colors.border,
+                          }
+                        : { backgroundColor: accentBg },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        publishedSlug
+                          ? styles.celebrationSecondaryText
+                          : styles.celebrationPrimaryText,
+                        { color: publishedSlug ? colors.text : accentFg },
+                      ]}
+                    >
+                      Go to My Places
+                    </Text>
+                  </ScalePressable>
+
+                  <Pressable
+                    onPress={() => handleFinishCelebration("another")}
+                    style={styles.addAnotherBtn}
+                  >
+                    <Text
+                      style={[
+                        styles.addAnotherText,
+                        { color: colors.textMuted },
+                      ]}
+                    >
+                      Add another place
+                    </Text>
+                  </Pressable>
+                </View>
+              </>
+            ) : (
+              <>
+                <View
+                  style={[
+                    styles.progressSpinnerWrap,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
+                  <ActivityIndicator size="large" color={accentBg} />
+                </View>
+                <Text style={[styles.publishTitle, { color: colors.text }]}>
+                  {publishStage === "uploading"
+                    ? "Uploading photos..."
+                    : "Publishing your place..."}
+                </Text>
+                <Text
+                  style={[styles.publishSub, { color: colors.textSecondary }]}
+                >
+                  {publishStage === "uploading"
+                    ? `Attaching ${newImages.length} ${
+                        newImages.length === 1 ? "photo" : "photos"
+                      } to your listing.`
+                    : "Saving location, category, and details."}
+                </Text>
+              </>
+            )}
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -1472,1167 +3014,979 @@ export default function AddPlaceScreen() {
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: "#ffffff",
   },
-
-  keyboard: {
+  flex: {
     flex: 1,
   },
-
-  scroll: {
-    flex: 1,
-  },
-
-  content: {
+  header: {
     paddingHorizontal: 16,
-    paddingTop: 24,
-    paddingBottom: 125,
+    paddingTop: 14,
+    paddingBottom: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 14,
   },
-
-  title: {
+  headerTopRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  pageTitle: {
     fontSize: 24,
-    fontWeight: "700",
-    color: "#18181b",
+    fontWeight: "800",
+    letterSpacing: -0.7,
   },
-
-  subtitle: {
-    marginTop: 7,
-    fontSize: 13,
-    lineHeight: 19,
-    color: "#71717a",
-  },
-
-  progressSection: {
-    marginTop: 26,
-  },
-
-  progressHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-
-  stepNumber: {
-    fontSize: 11,
-    fontWeight: "600",
-    color: "#71717a",
-  },
-
-  stepName: {
+  pageStepHint: {
+    marginTop: 2,
     fontSize: 12,
-    fontWeight: "700",
-    color: "#2563eb",
+    fontWeight: "500",
   },
-
-  progressTrack: {
-    height: 5,
-    marginTop: 10,
-    overflow: "hidden",
-    borderRadius: 3,
-    backgroundColor: "#e4e4e7",
-  },
-
-  progressFill: {
-    height: "100%",
-    borderRadius: 3,
-    backgroundColor: "#2563eb",
-  },
-
-  stepsRow: {
+  headerRight: {
     flexDirection: "row",
-    justifyContent: "space-between",
-    marginTop: 18,
-  },
-
-  stepItem: {
-    width: "24%",
     alignItems: "center",
+    gap: 8,
   },
-
-  stepCircle: {
-    width: 30,
-    height: 30,
+  scorePill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  scorePillText: {
+    fontSize: 11.5,
+    fontWeight: "700",
+    letterSpacing: -0.1,
+    ...(Platform.OS === "android" ? { includeFontPadding: false } : {}),
+  },
+  resetIconBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: "center",
     justifyContent: "center",
-    borderWidth: 1,
-    borderColor: "#d4d4d8",
-    borderRadius: 15,
-    backgroundColor: "#ffffff",
   },
-
-  stepCircleActive: {
-    borderColor: "#2563eb",
-    backgroundColor: "#2563eb",
+  stepperWrap: {
+    gap: 8,
   },
-
-  stepCircleText: {
-    fontSize: 11,
-    fontWeight: "700",
-    color: "#71717a",
+  progressRail: {
+    height: 5,
+    borderRadius: 3,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: "hidden",
   },
-
-  stepCircleTextActive: {
-    color: "#ffffff",
+  progressActiveFill: {
+    height: "100%",
+    borderRadius: 3,
   },
-
-  stepLabel: {
-    marginTop: 7,
-    fontSize: 9,
-    lineHeight: 13,
-    textAlign: "center",
-    color: "#a1a1aa",
+  stepLabelsRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
   },
-
-  stepLabelActive: {
-    fontWeight: "700",
-    color: "#2563eb",
+  stepLabelBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 3,
   },
-
-  formSection: {
-    marginTop: 28,
+  stepperLabel: {
+    fontSize: 11.5,
+    letterSpacing: -0.1,
   },
-
-  formTitle: {
-    fontSize: 18,
-    fontWeight: "700",
-    color: "#18181b",
+  scrollContent: {
+    paddingHorizontal: 16,
+    paddingTop: 22,
+    paddingBottom: 132,
   },
-
-  formDescription: {
-    marginTop: 6,
-    fontSize: 12,
-    lineHeight: 18,
-    color: "#71717a",
+  stepIntro: {
+    marginBottom: 22,
+    gap: 4,
   },
-
+  stepHeading: {
+    fontSize: 23,
+    fontWeight: "800",
+    letterSpacing: -0.6,
+  },
+  stepSubheading: {
+    fontSize: 13.5,
+    lineHeight: 20,
+  },
+  stepBody: {
+    gap: 20,
+  },
   field: {
-    marginTop: 24,
+    gap: 8,
   },
-
-  fieldHeader: {
+  labelRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
   },
-
   label: {
     fontSize: 13,
     fontWeight: "700",
-    color: "#18181b",
   },
-
+  selectedHint: {
+    fontSize: 12,
+    fontWeight: "700",
+  },
   counter: {
-    fontSize: 10,
-    color: "#a1a1aa",
+    fontSize: 11.5,
+    fontWeight: "500",
+    fontVariant: ["tabular-nums"],
   },
-
-  inputContainer: {
-    marginTop: 9,
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
-    borderRadius: 14,
-    backgroundColor: "#fafafa",
-  },
-
   input: {
-    minHeight: 52,
-    paddingHorizontal: 15,
-    fontSize: 13,
-    color: "#18181b",
+    minHeight: 50,
+    borderRadius: 15,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    fontSize: 15,
   },
-
-  validationText: {
-    marginTop: 6,
-    fontSize: 10,
-    color: "#71717a",
+  descCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    overflow: "hidden",
   },
-
-  validationSuccess: {
-    color: "#16a34a",
+  textareaInner: {
+    minHeight: 114,
+    paddingHorizontal: 14,
+    paddingTop: 12,
+    paddingBottom: 12,
+    fontSize: 15,
+    lineHeight: 21,
   },
-
-  categoryGrid: {
+  descMeterTrack: {
+    height: 3,
+    width: "100%",
+  },
+  descMeterFill: {
+    height: "100%",
+  },
+  statusRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
+  helperText: {
+    fontSize: 12,
+    fontWeight: "500",
+  },
+  vibeWrap: {
     flexDirection: "row",
     flexWrap: "wrap",
-    justifyContent: "space-between",
-    rowGap: 10,
-    marginTop: 10,
+    gap: 7,
+    marginTop: 2,
   },
-
-  categoryCard: {
-    width: "48.5%",
-    minHeight: 52,
-    paddingHorizontal: 12,
+  vibeChip: {
+    flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
-    borderRadius: 14,
-    backgroundColor: "#ffffff",
-    position: "relative",
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
   },
-
-  categoryCardSelected: {
-    borderColor: "#2563eb",
-    backgroundColor: "#eff6ff",
-  },
-
-  categoryText: {
-    fontSize: 14,
+  vibeChipText: {
+    fontSize: 11.5,
     fontWeight: "600",
-    textAlign: "center",
-    color: "#3f3f46",
   },
-
-  categoryTextSelected: {
-    color: "#2563eb",
-  },
-
-  categoryCheck: {
-    position: "absolute",
-    top: 7,
-    right: 7,
-    width: 20,
-    height: 20,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 10,
-    backgroundColor: "#2563eb",
-  },
-
   inlineLoading: {
     flexDirection: "row",
     alignItems: "center",
-    marginTop: 14,
     gap: 8,
+    paddingVertical: 14,
   },
-
   inlineLoadingText: {
-    fontSize: 11,
-    color: "#71717a",
-  },
-
-  descriptionInput: {
-    minHeight: 120,
-    marginTop: 9,
-    paddingHorizontal: 15,
-    paddingTop: 14,
-    paddingBottom: 14,
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
-    borderRadius: 14,
     fontSize: 13,
-    lineHeight: 19,
-    color: "#18181b",
-    backgroundColor: "#fafafa",
   },
-
-  priceGrid: {
+  gridTwo: {
     flexDirection: "row",
     flexWrap: "wrap",
     justifyContent: "space-between",
-    rowGap: 10,
-    marginTop: 10,
+    rowGap: 9,
   },
-
-  priceCard: {
-    width: "48.5%",
-    minHeight: 52,
-    paddingHorizontal: 12,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
+  gridItemHalf: {
+    width: "48.6%",
+  },
+  choiceTile: {
+    width: "100%",
+    minHeight: 48,
     borderRadius: 14,
-    backgroundColor: "#ffffff",
-  },
-
-  priceCardSelected: {
-    borderColor: "#2563eb",
-    backgroundColor: "#eff6ff",
-  },
-
-  priceLabel: {
-    fontSize: 14,
-    fontWeight: "600",
-    textAlign: "center",
-    color: "#3f3f46",
-  },
-
-  priceLabelSelected: {
-    color: "#2563eb",
-  },
-
-  navigationRow: {
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 13,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginTop: 28,
-    paddingBottom: 20,
+    gap: 6,
   },
-
-  nextButton: {
-    minHeight: 44,
-    paddingHorizontal: 17,
+  choiceText: {
+    flex: 1,
+    fontSize: 13.5,
+  },
+  priceTile: {
+    width: "100%",
+    paddingVertical: 13,
+    paddingHorizontal: 13,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    borderRadius: 11,
-    backgroundColor: "#2563eb",
+    justifyContent: "space-between",
   },
-
-  secondaryButton: {
-    minHeight: 44,
+  priceSymbol: {
+    fontSize: 13,
+    fontWeight: "800",
+    letterSpacing: 0.4,
+  },
+  priceLabel: {
+    fontSize: 13,
+  },
+  locActionsRow: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  locActionCard: {
+    paddingVertical: 16,
+    paddingHorizontal: 14,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    gap: 5,
+  },
+  locActionTitle: {
+    marginTop: 4,
+    fontSize: 14.5,
+    fontWeight: "700",
+    letterSpacing: -0.2,
+  },
+  locActionSub: {
+    fontSize: 11.5,
+    fontWeight: "500",
+  },
+  searchBox: {
+    height: 50,
+    borderRadius: 15,
+    borderWidth: 1,
     paddingHorizontal: 14,
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
-    gap: 5,
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
-    borderRadius: 11,
-    backgroundColor: "#ffffff",
-  },
-
-  secondaryButtonText: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#18181b",
-  },
-
-  nextButtonText: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: "#ffffff",
-  },
-
-  disabledButton: {
-    opacity: 0.5,
-  },
-
-  locationActions: {
-    flexDirection: "row",
     gap: 10,
-    marginTop: 22,
   },
-
-  locationAction: {
-    flex: 1,
-    minHeight: 54,
-    paddingHorizontal: 10,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 7,
-    borderWidth: 1,
-    borderColor: "#bfdbfe",
-    borderRadius: 12,
-    backgroundColor: "#eff6ff",
-  },
-
-  locationActionText: {
-    fontSize: 10,
-    fontWeight: "700",
-    color: "#2563eb",
-  },
-
-  searchContainer: {
-    minHeight: 48,
-    marginTop: 9,
-    paddingHorizontal: 12,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
-    borderRadius: 11,
-    backgroundColor: "#ffffff",
-  },
-
   searchInput: {
     flex: 1,
-    minHeight: 46,
-    fontSize: 12,
-    color: "#18181b",
+    height: "100%",
+    fontSize: 14.5,
+    paddingVertical: 0,
+    ...(Platform.OS === "android" ? { includeFontPadding: false } : {}),
   },
-
-  searchResults: {
-    marginTop: 7,
+  searchDropdown: {
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
     overflow: "hidden",
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
-    borderRadius: 12,
-    backgroundColor: "#ffffff",
   },
-
-  searchResult: {
-    minHeight: 50,
-    paddingHorizontal: 12,
+  searchResultRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 9,
-    borderBottomWidth: 1,
-    borderBottomColor: "#f4f4f5",
+    gap: 10,
+    paddingHorizontal: 13,
+    paddingVertical: 13,
   },
-
-  searchResultText: {
-    flex: 1,
-    fontSize: 11,
-    lineHeight: 16,
-    color: "#3f3f46",
+  searchResultTitle: {
+    fontSize: 13.5,
+    fontWeight: "500",
+    lineHeight: 19,
   },
-
-  selectedLocationCard: {
-    marginTop: 18,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: "#bfdbfe",
-    borderRadius: 14,
-    backgroundColor: "#eff6ff",
+  selectedLocCard: {
+    borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: "hidden",
   },
-
-  selectedLocationHeader: {
+  miniMapWrap: {
+    width: "100%",
+    height: 156,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    position: "relative",
+  },
+  adjustPinPill: {
+    position: "absolute",
+    right: 10,
+    bottom: 10,
     flexDirection: "row",
-    alignItems: "flex-start",
-  },
-
-  selectedLocationIcon: {
-    width: 38,
-    height: 38,
     alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 11,
-    backgroundColor: "#ffffff",
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: "rgba(10, 10, 10, 0.72)",
   },
-
-  selectedLocationContent: {
-    flex: 1,
-    marginLeft: 10,
-  },
-
-  selectedLocationTitle: {
-    fontSize: 12,
+  adjustPinText: {
+    fontSize: 11.5,
     fontWeight: "700",
-    color: "#18181b",
+    color: "#FFFFFF",
   },
-
-  selectedLocationAddress: {
-    marginTop: 4,
-    fontSize: 11,
-    lineHeight: 16,
-    color: "#3f3f46",
+  selectedLocBody: {
+    padding: 15,
+    gap: 8,
   },
-
-  selectedLocationMeta: {
-    marginTop: 4,
-    fontSize: 10,
-    color: "#71717a",
+  selectedLocHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
   },
-
-  editLocationButton: {
-    minHeight: 32,
-    paddingHorizontal: 8,
+  selectedLocBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
+  selectedLocEyebrow: {
+    fontSize: 10.5,
+    fontWeight: "700",
+    letterSpacing: 1.1,
+  },
+  editSmallPill: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    borderWidth: 1,
-    borderColor: "#bfdbfe",
-    borderRadius: 8,
-    backgroundColor: "#ffffff",
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
   },
-
-  editLocationText: {
-    fontSize: 10,
+  editSmallText: {
+    fontSize: 11.5,
+    fontWeight: "700",
+  },
+  selectedLocTitle: {
+    fontSize: 14.5,
+    fontWeight: "700",
+    lineHeight: 20,
+  },
+  selectedLocMeta: {
+    fontSize: 13,
+  },
+  coordsBadge: {
+    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    marginTop: 2,
+  },
+  coordsText: {
+    fontSize: 11,
     fontWeight: "600",
-    color: "#2563eb",
+    fontVariant: ["tabular-nums"],
   },
-
-  locationInput: {
-    minHeight: 46,
-    marginTop: 9,
-    paddingHorizontal: 12,
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
-    borderRadius: 10,
-    fontSize: 12,
-    color: "#18181b",
-    backgroundColor: "#ffffff",
+  manualGrid: {
+    gap: 10,
+    marginTop: 4,
   },
-
-  twoColumn: {
+  twoCol: {
     flexDirection: "row",
     gap: 10,
   },
-
-  coordinatesText: {
-    marginTop: 12,
-    fontSize: 10,
-    lineHeight: 16,
-    color: "#71717a",
+  manualField: {
+    gap: 5,
   },
-
-  manualLocationGrid: {
-    marginTop: 14,
+  manualLabel: {
+    fontSize: 11.5,
+    fontWeight: "600",
+  },
+  manualInput: {
+    height: 44,
+    borderRadius: 11,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 12,
+    fontSize: 14,
+  },
+  photoActionRow: {
     flexDirection: "row",
     gap: 10,
   },
-
-  manualLocationField: {
-    flex: 1,
+  photoSourceBtn: {
+    height: 48,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
   },
-
-  manualFieldLabel: {
-    marginBottom: 6,
-    fontSize: 10,
-    fontWeight: "600",
-    color: "#71717a",
+  photoSourceText: {
+    fontSize: 14,
+    fontWeight: "700",
   },
-
-  halfInput: {
-    flex: 1,
-    minHeight: 46,
-    marginTop: 9,
-    paddingHorizontal: 12,
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
-    borderRadius: 10,
-    fontSize: 12,
-    color: "#18181b",
-    backgroundColor: "#ffffff",
+  photoStageWrap: {
+    gap: 12,
   },
-
-  photoSection: {
-    marginTop: 22,
+  photoStage: {
+    width: "100%",
+    borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: "hidden",
+    position: "relative",
   },
-
-  photoSectionHeader: {
+  stageTopControls: {
+    position: "absolute",
+    top: 12,
+    left: 12,
+    right: 12,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+  },
+  stagePill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: "rgba(10, 10, 10, 0.65)",
+  },
+  stagePillText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#FFFFFF",
+  },
+  stageTrashBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: "rgba(220, 38, 38, 0.9)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  stageBottomControls: {
+    position: "absolute",
+    left: 12,
+    right: 12,
+    bottom: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  coverTag: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  coverTagText: {
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  makeCoverBtn: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: "rgba(10, 10, 10, 0.72)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.25)",
+  },
+  makeCoverText: {
+    fontSize: 11.5,
+    fontWeight: "700",
+    color: "#FFFFFF",
+  },
+  reorderGroup: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  reorderBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: "rgba(10, 10, 10, 0.68)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255, 255, 255, 0.22)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  reorderDisabled: {
+    opacity: 0.35,
+  },
+  thumbStrip: {
+    gap: 8,
+  },
+  thumbWrap: {
+    width: 58,
+    height: 58,
+    borderRadius: 12,
+    overflow: "hidden",
+    position: "relative",
+  },
+  thumbImg: {
+    width: "100%",
+    height: "100%",
+    resizeMode: "cover",
+  },
+  thumbCoverBadge: {
+    position: "absolute",
+    top: 4,
+    left: 4,
+    width: 17,
+    height: 17,
+    borderRadius: 8.5,
+    backgroundColor: "rgba(10, 10, 10, 0.72)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  emptyDropzone: {
+    height: 210,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderStyle: "dashed",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 28,
+  },
+  emptyDropIcon: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
     marginBottom: 12,
   },
-
-  sectionLabel: {
-    fontSize: 14,
+  emptyDropTitle: {
+    fontSize: 15.5,
     fontWeight: "700",
-    color: "#18181b",
   },
-
-  photoCountText: {
-    marginTop: 3,
+  emptyDropSub: {
+    marginTop: 5,
+    fontSize: 12.5,
+    lineHeight: 18,
+    textAlign: "center",
+  },
+  tipsCard: {
+    padding: 13,
+    borderRadius: 15,
+    borderWidth: StyleSheet.hairlineWidth,
+    gap: 8,
+  },
+  tipsHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  tipsLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+  tipsTitle: {
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  tipsBody: {
+    fontSize: 12,
+    lineHeight: 19,
+  },
+  previewCard: {
+    borderRadius: 22,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: "hidden",
+  },
+  previewMedia: {
+    width: "100%",
+    position: "relative",
+  },
+  previewNoImg: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  previewNoImgText: {
+    fontSize: 12.5,
+    fontWeight: "500",
+  },
+  previewDotsRow: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
+  },
+  previewDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+    backgroundColor: "rgba(255, 255, 255, 0.5)",
+  },
+  previewDotActive: {
+    width: 15,
+    backgroundColor: "#FFFFFF",
+  },
+  previewCatPill: {
+    position: "absolute",
+    top: 12,
+    left: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: "rgba(10, 10, 10, 0.68)",
+  },
+  previewCatText: {
     fontSize: 11,
-    color: "#71717a",
+    fontWeight: "700",
+    color: "#FFFFFF",
   },
-
-  addPhotosButton: {
-    minHeight: 38,
-    paddingHorizontal: 12,
+  previewRatingPill: {
+    position: "absolute",
+    top: 12,
+    right: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: "rgba(10, 10, 10, 0.68)",
+  },
+  previewRatingText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#FFFFFF",
+  },
+  previewContent: {
+    padding: 15,
+    gap: 7,
+  },
+  previewTitleRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  previewName: {
+    flex: 1,
+    fontSize: 19,
+    fontWeight: "800",
+    letterSpacing: -0.4,
+  },
+  previewPriceChip: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  previewPriceText: {
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  previewLocRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
+  previewLocText: {
+    flex: 1,
+    fontSize: 12.5,
+  },
+  previewDesc: {
+    marginTop: 2,
+    fontSize: 13.5,
+    lineHeight: 20,
+  },
+  summaryGroup: {
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: "hidden",
+  },
+  summaryRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    gap: 12,
+  },
+  summaryLabel: {
+    fontSize: 10,
+    fontWeight: "700",
+    letterSpacing: 1.1,
+  },
+  summaryValue: {
+    marginTop: 2,
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  summaryEdit: {
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  summaryDivider: {
+    height: StyleSheet.hairlineWidth,
+    marginLeft: 44,
+  },
+  stepFooter: {
+    marginTop: 28,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  backStepBtn: {
+    height: 52,
+    paddingHorizontal: 18,
+    borderRadius: 15,
+    borderWidth: StyleSheet.hairlineWidth,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
-    borderWidth: 1,
-    borderColor: "#bfdbfe",
-    borderRadius: 10,
-    backgroundColor: "#eff6ff",
   },
-
-  addPhotosButtonText: {
-    fontSize: 11,
-    fontWeight: "700",
-    color: "#2563eb",
+  backStepText: {
+    fontSize: 14.5,
+    fontWeight: "600",
   },
-
-  disabledAddPhotosButton: {
-    borderColor: "#e4e4e7",
-    backgroundColor: "#f4f4f5",
-  },
-
-  disabledAddPhotosButtonText: {
-    color: "#a1a1aa",
-  },
-
-  carouselContainer: {
-    width: "100%",
-  },
-
-  carouselImageWrapper: {
-    width: "100%",
-    aspectRatio: 16 / 9,
-    overflow: "hidden",
-    borderRadius: 18,
-    backgroundColor: "#f4f4f5",
-    position: "relative",
-  },
-
-  carouselImage: {
-    width: "100%",
-    height: "100%",
-  },
-
-  carouselArrow: {
-    position: "absolute",
-    top: "50%",
-    width: 38,
-    height: 38,
-    marginTop: -19,
+  primaryStepBtn: {
+    height: 52,
+    borderRadius: 15,
+    flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 19,
-    backgroundColor: "rgba(24,24,27,0.72)",
+    gap: 8,
   },
-
-  carouselArrowLeft: {
-    left: 12,
+  primaryStepText: {
+    fontSize: 15,
+    fontWeight: "700",
   },
-
-  carouselArrowRight: {
-    right: 12,
+  // Full-Screen Map Picker Modal
+  mapModal: {
+    flex: 1,
   },
-
-  carouselCounter: {
+  mapPinWrap: {
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  mapTopOverlay: {
     position: "absolute",
-    top: 12,
     left: 12,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 8,
-    backgroundColor: "rgba(24,24,27,0.72)",
+    right: 12,
+    zIndex: 20,
   },
-
-  carouselCounterText: {
-    fontSize: 10,
-    fontWeight: "700",
-    color: "#ffffff",
+  mapSearchCard: {
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 8,
+    gap: 8,
+    shadowColor: "#000000",
+    shadowOpacity: 0.16,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 8,
   },
-
-  mapPicker: {
-    marginTop: 24,
-  },
-
-  mapJumpCard: {
-    padding: 14,
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
-    borderRadius: 16,
-    backgroundColor: "#fafafa",
-  },
-
-  mapJumpTitle: {
-    marginBottom: 11,
-    fontSize: 10,
-    fontWeight: "700",
-    letterSpacing: 0.7,
-    textTransform: "uppercase",
-    color: "#71717a",
-  },
-
-  mapSearchRow: {
-    width: "100%",
-  },
-
-  mapSearchInputWrapper: {
-    minHeight: 46,
+  mapSearchTopRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
   },
-
+  mapIconBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 13,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  mapSearchInputBox: {
+    flex: 1,
+    height: 40,
+    borderRadius: 13,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 11,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
   mapSearchInput: {
     flex: 1,
-    height: 46,
-    paddingHorizontal: 13,
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
-    borderRadius: 12,
-    backgroundColor: "#ffffff",
-    fontSize: 12,
-    color: "#18181b",
+    height: "100%",
+    fontSize: 13.5,
+    paddingVertical: 0,
   },
-
-  mapSearchButton: {
-    minWidth: 82,
-    height: 46,
-    paddingHorizontal: 14,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 12,
-    backgroundColor: "#dbeafe",
-  },
-
-  mapSearchButtonText: {
-    fontSize: 11,
-    fontWeight: "600",
-    color: "#2563eb",
-  },
-
-  coordinateRow: {
-    marginTop: 10,
+  coordBar: {
     flexDirection: "row",
+    alignItems: "center",
     gap: 8,
   },
-
-  coordinateInput: {
+  coordField: {
     flex: 1,
-    height: 44,
-    paddingHorizontal: 12,
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
-    borderRadius: 12,
-    backgroundColor: "#ffffff",
-    fontSize: 12,
-    color: "#18181b",
+    height: 40,
+    borderRadius: 11,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 10,
+    fontSize: 12.5,
+    fontVariant: ["tabular-nums"],
   },
-
-  coordinateGoButton: {
-    minWidth: 58,
-    height: 44,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 12,
-    backgroundColor: "#e4e4e7",
-  },
-
-  coordinateGoText: {
-    fontSize: 11,
-    fontWeight: "600",
-    color: "#3f3f46",
-  },
-
-  mapInstruction: {
-    marginTop: 13,
-    fontSize: 12,
-    lineHeight: 18,
-    fontWeight: "500",
-    color: "#52525b",
-  },
-
-  mapContainer: {
-    height: 400,
-    marginTop: 12,
-    overflow: "hidden",
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
-    borderRadius: 16,
-    backgroundColor: "#f4f4f5",
-  },
-
-  map: {
-    flex: 1,
-  },
-
-  mapMarker: {
+  coordGoBtn: {
+    height: 40,
+    paddingHorizontal: 16,
+    borderRadius: 11,
     alignItems: "center",
     justifyContent: "center",
   },
-
-  mapCurrentLocationButton: {
-    position: "absolute",
-    right: 12,
-    bottom: 12,
-    width: 42,
-    height: 42,
-    borderRadius: 12,
-    backgroundColor: "#ffffff",
-    shadowColor: "#000000",
-    shadowOffset: {
-      width: 0,
-      height: 2,
-    },
-    shadowOpacity: 0.15,
-    shadowRadius: 5,
-    elevation: 4,
-  },
-
-  mapCurrentLocationInner: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
-  mapActions: {
-    marginTop: 12,
-    flexDirection: "row",
-    justifyContent: "flex-end",
-    gap: 10,
-  },
-
-  mapCancelButton: {
-    minHeight: 44,
-    paddingHorizontal: 20,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
-    borderRadius: 12,
-    backgroundColor: "#ffffff",
-  },
-
-  mapCancelText: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#3f3f46",
-  },
-
-  confirmLocationButton: {
-    minHeight: 44,
-    paddingHorizontal: 18,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 7,
-    borderRadius: 12,
-    backgroundColor: "#2563eb",
-  },
-
-  confirmLocationText: {
-    fontSize: 12,
+  coordGoText: {
+    fontSize: 13,
     fontWeight: "700",
-    color: "#ffffff",
   },
-
-  locationActionTextSecondary: {
-    color: "#2563eb",
-  },
-
-  removePhotoButton: {
+  gpsFab: {
     position: "absolute",
-    top: 12,
-    right: 12,
-    width: 38,
-    height: 38,
+    right: 14,
+    zIndex: 18,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 19,
-    backgroundColor: "rgba(220,38,38,0.9)",
+    shadowColor: "#000000",
+    shadowOpacity: 0.16,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 6,
   },
-
-  carouselDots: {
+  mapBottomWrap: {
+    position: "absolute",
+    left: 12,
+    right: 12,
+    zIndex: 20,
+  },
+  mapBottomCard: {
+    borderRadius: 22,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 14,
+    gap: 12,
+    shadowColor: "#000000",
+    shadowOpacity: 0.2,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: -4 },
+    elevation: 10,
+  },
+  mapAddressRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 11,
+  },
+  mapAddressIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  mapAddressLabel: {
+    fontSize: 10,
+    fontWeight: "700",
+    letterSpacing: 1,
+  },
+  mapAddressText: {
+    marginTop: 2,
+    fontSize: 13.5,
+    fontWeight: "600",
+    lineHeight: 19,
+  },
+  mapConfirmBtn: {
+    height: 50,
+    borderRadius: 14,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 5,
-    marginTop: 10,
+    gap: 8,
   },
-
-  carouselDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: "#d4d4d8",
+  mapConfirmText: {
+    fontSize: 14.5,
+    fontWeight: "700",
   },
-
-  carouselDotActive: {
-    width: 18,
-    backgroundColor: "#2563eb",
-  },
-
-  emptyPhotos: {
+  // Publish Celebration Modal
+  publishBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(0, 0, 0, 0.56)",
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 24,
-    paddingVertical: 48,
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
-    borderRadius: 18,
-    backgroundColor: "#fafafa",
   },
-
-  emptyPhotosTitle: {
-    marginTop: 12,
-    fontSize: 14,
-    fontWeight: "700",
-    color: "#18181b",
+  publishModalCard: {
+    width: "100%",
+    maxWidth: 360,
+    borderRadius: 26,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 24,
+    alignItems: "center",
   },
-
-  emptyPhotosText: {
-    maxWidth: 280,
-    marginTop: 6,
-    fontSize: 11,
-    lineHeight: 17,
+  progressSpinnerWrap: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 16,
+  },
+  successBadge: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 16,
+  },
+  publishTitle: {
+    fontSize: 20,
+    fontWeight: "800",
+    letterSpacing: -0.4,
     textAlign: "center",
-    color: "#71717a",
   },
-
-  emptyAddPhotosButton: {
-    marginTop: 16,
-    minHeight: 42,
-    paddingHorizontal: 16,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 7,
-    borderRadius: 11,
-    backgroundColor: "#2563eb",
-  },
-
-  emptyAddPhotosText: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: "#ffffff",
-  },
-
-  uploadPhotosCard: {
-    minHeight: 72,
-    marginTop: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    flexDirection: "row",
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
-    borderRadius: 15,
-    backgroundColor: "#ffffff",
-  },
-
-  uploadIconContainer: {
-    width: 42,
-    height: 42,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 12,
-    backgroundColor: "#eff6ff",
-  },
-
-  uploadTextContainer: {
-    flex: 1,
-    marginLeft: 12,
-  },
-
-  uploadTitle: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: "#18181b",
-  },
-
-  uploadDescription: {
-    marginTop: 3,
-    fontSize: 10,
-    lineHeight: 15,
-    color: "#71717a",
-  },
-
-  photoInfo: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 9,
-    marginTop: 15,
-    padding: 13,
-    borderRadius: 13,
-    backgroundColor: "#eff6ff",
-  },
-
-  photoInfoText: {
-    flex: 1,
-    fontSize: 11,
-    lineHeight: 17,
-    color: "#52525b",
-  },
-
-  reviewCard: {
-    marginTop: 18,
-    padding: 15,
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
-    borderRadius: 15,
-    backgroundColor: "#ffffff",
-  },
-
-  reviewHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-
-  reviewCardTitle: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: "#18181b",
-  },
-
-  reviewEditButton: {
-    minHeight: 34,
-    paddingHorizontal: 10,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 5,
-    borderWidth: 1,
-    borderColor: "#bfdbfe",
-    borderRadius: 9,
-    backgroundColor: "#ffffff",
-  },
-
-  reviewEditButtonText: {
-    fontSize: 10,
-    fontWeight: "600",
-    color: "#2563eb",
-  },
-
-  reviewRow: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    justifyContent: "space-between",
-    gap: 20,
-    marginTop: 14,
-  },
-
-  reviewRowColumn: {
-    marginTop: 14,
-  },
-
-  reviewLabel: {
-    fontSize: 10,
-    color: "#71717a",
-  },
-
-  reviewValue: {
-    flex: 1,
-    fontSize: 11,
-    fontWeight: "600",
-    textAlign: "right",
-    color: "#18181b",
-  },
-
-  reviewDescription: {
+  publishSub: {
     marginTop: 6,
-    fontSize: 11,
-    lineHeight: 17,
-    color: "#3f3f46",
+    fontSize: 13.5,
+    lineHeight: 20,
+    textAlign: "center",
   },
-
-  reviewLocation: {
-    marginTop: 12,
-    fontSize: 12,
-    lineHeight: 18,
-    fontWeight: "600",
-    color: "#18181b",
+  celebrationActions: {
+    width: "100%",
+    marginTop: 22,
+    gap: 10,
   },
-
-  reviewLocationDetails: {
-    marginTop: 4,
-    fontSize: 10,
-    color: "#71717a",
-  },
-
-  reviewPhotoHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 12,
-  },
-
-  reviewPhotoCount: {
-    marginTop: 4,
-    fontSize: 10,
-    color: "#71717a",
-  },
-
-  reviewEmptyPhotos: {
-    minHeight: 130,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
+  celebrationPrimary: {
+    height: 48,
     borderRadius: 14,
-    backgroundColor: "#fafafa",
-  },
-
-  reviewEmptyPhotosText: {
-    marginTop: 8,
-    fontSize: 11,
-    color: "#71717a",
-  },
-
-  publishInfo: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 9,
-    marginTop: 16,
-    padding: 13,
-    borderRadius: 13,
-    backgroundColor: "#eff6ff",
-  },
-
-  publishInfoText: {
-    flex: 1,
-    fontSize: 10,
-    lineHeight: 16,
-    color: "#52525b",
-  },
-
-  publishButton: {
-    minHeight: 44,
-    paddingHorizontal: 15,
-    flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 7,
-    borderRadius: 11,
-    backgroundColor: "#2563eb",
   },
-
-  publishButtonText: {
-    fontSize: 11,
+  celebrationPrimaryText: {
+    fontSize: 14.5,
     fontWeight: "700",
-    color: "#ffffff",
   },
-
-  mapModal: {
-    flex: 1,
-    marginTop: 55,
-    overflow: "hidden",
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
-    backgroundColor: "#ffffff",
-  },
-
-  mapHeader: {
-    minHeight: 72,
-    paddingHorizontal: 16,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-
-  mapTitle: {
-    fontSize: 16,
-    fontWeight: "700",
-    color: "#18181b",
-  },
-
-  mapSubtitle: {
-    marginTop: 3,
-    fontSize: 10,
-    color: "#71717a",
-  },
-
-  mapCloseButton: {
-    width: 38,
-    height: 38,
+  celebrationSecondary: {
+    height: 48,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 19,
-    backgroundColor: "#f4f4f5",
   },
-
-  mapMarkerHint: {
-    position: "absolute",
-    top: 90,
-    left: 16,
-    right: 16,
-    padding: 11,
-    flexDirection: "row",
+  celebrationSecondaryText: {
+    fontSize: 14.5,
+    fontWeight: "600",
+  },
+  addAnotherBtn: {
+    paddingVertical: 8,
     alignItems: "center",
-    gap: 7,
-    borderRadius: 11,
-    backgroundColor: "rgba(255,255,255,0.94)",
   },
-
-  mapMarkerHintText: {
-    flex: 1,
-    fontSize: 10,
-    color: "#52525b",
+  addAnotherText: {
+    fontSize: 13,
+    fontWeight: "600",
   },
 });

@@ -1,26 +1,21 @@
+import { ImagePlus, Trash2 } from "lucide-react-native";
+import { useEffect, useState } from "react";
 import {
-  ChevronLeft,
-  ChevronRight,
-  ImagePlus,
-  X,
-} from "lucide-react-native";
-
-import {
-  Dimensions,
   Image,
+  LayoutChangeEvent,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
 
-import { useState } from "react";
+import { useAppTheme } from "@/hooks/use-theme";
 
-const SCREEN_WIDTH =
-  Dimensions.get("window").width;
-
-const IMAGE_WIDTH =
-  SCREEN_WIDTH - 72;
+const BRAND_BLUE = "#1D4ED8";
 
 export interface EditablePhoto {
   id: string;
@@ -33,6 +28,7 @@ interface EditablePhotoCarouselProps {
   onAdd: () => void;
   onRemoveNew: (id: string) => void;
   canAdd: boolean;
+  maxPhotos?: number;
 }
 
 export default function EditablePhotoCarousel({
@@ -40,226 +36,177 @@ export default function EditablePhotoCarousel({
   onAdd,
   onRemoveNew,
   canAdd,
+  maxPhotos = 10,
 }: EditablePhotoCarouselProps) {
-  const [index, setIndex] =
-    useState(0);
+  const { colors, isDark } = useAppTheme();
+  const { width: windowWidth } = useWindowDimensions();
 
-  const hasPhotos =
-    photos.length > 0;
+  const [containerWidth, setContainerWidth] = useState(windowWidth - 32);
+  const [activeIndex, setActiveIndex] = useState(0);
 
-  const safeIndex =
-    Math.min(
-      index,
-      Math.max(photos.length - 1, 0),
-    );
+  const accentBg = isDark ? "#FFFFFF" : BRAND_BLUE;
+  const accentFg = isDark ? "#0A0A0A" : "#FFFFFF";
 
-  const currentPhoto =
-    photos[safeIndex];
-
-  const previous = () => {
-    if (!photos.length) {
-      return;
+  useEffect(() => {
+    if (activeIndex >= photos.length) {
+      setActiveIndex(Math.max(0, photos.length - 1));
     }
+  }, [photos.length, activeIndex]);
 
-    setIndex((current) =>
-      current <= 0
-        ? photos.length - 1
-        : current - 1,
-    );
+  const handleLayout = (event: LayoutChangeEvent) => {
+    const measured = event.nativeEvent.layout.width;
+    if (measured > 0 && Math.abs(measured - containerWidth) > 1) {
+      setContainerWidth(measured);
+    }
   };
 
-  const next = () => {
-    if (!photos.length) {
-      return;
+  const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (containerWidth <= 0) return;
+    const next = Math.round(event.nativeEvent.contentOffset.x / containerWidth);
+    if (next !== activeIndex && next >= 0 && next < photos.length) {
+      setActiveIndex(next);
     }
-
-    setIndex((current) =>
-      current >= photos.length - 1
-        ? 0
-        : current + 1,
-    );
   };
+
+  const safeIndex = Math.min(activeIndex, Math.max(photos.length - 1, 0));
+  const currentPhoto = photos[safeIndex];
+  const mediaHeight = Math.round(containerWidth * 0.66);
 
   return (
-    <View>
-      {hasPhotos ? (
+    <View onLayout={handleLayout}>
+      {photos.length > 0 ? (
         <View
-          style={
-            styles.carousel
-          }
+          style={[
+            styles.carousel,
+            {
+              height: mediaHeight,
+              backgroundColor: colors.surface,
+              borderColor: colors.border,
+            },
+          ]}
         >
-          <Image
-            source={{
-              uri: currentPhoto.uri,
-            }}
-            style={styles.image}
-            resizeMode="cover"
-          />
-
-          <View
-            style={
-              styles.topControls
-            }
+          <ScrollView
+            horizontal
+            pagingEnabled
+            showsHorizontalScrollIndicator={false}
+            decelerationRate="fast"
+            scrollEventThrottle={16}
+            onScroll={handleScroll}
           >
-            <View
-              style={
-                styles.counterBadge
-              }
-            >
-              <Text
-                style={
-                  styles.counterText
-                }
-              >
-                {safeIndex + 1} /{" "}
-                {photos.length}
+            {photos.map((photo) => (
+              <Image
+                key={photo.id}
+                source={{ uri: photo.uri }}
+                style={{
+                  width: containerWidth,
+                  height: mediaHeight,
+                  resizeMode: "cover",
+                }}
+              />
+            ))}
+          </ScrollView>
+
+          {/* Top Controls */}
+          <View pointerEvents="box-none" style={styles.topControls}>
+            <View style={styles.counterPill}>
+              <Text style={styles.counterText}>
+                {safeIndex + 1} / {photos.length}
               </Text>
             </View>
 
-            {currentPhoto.isNew && (
+            {currentPhoto?.isNew ? (
               <Pressable
-                style={
-                  styles.removeButton
-                }
-                onPress={() =>
-                  onRemoveNew(
-                    currentPhoto.id,
-                  )
-                }
+                onPress={() => onRemoveNew(currentPhoto.id)}
+                hitSlop={8}
+                accessibilityLabel="Remove photo"
+                style={({ pressed }) => [
+                  styles.removeBtn,
+                  pressed && styles.pressed,
+                ]}
               >
-                <X
-                  size={18}
-                  color="#ffffff"
-                  strokeWidth={2.5}
-                />
+                <Trash2 size={15} strokeWidth={2.1} color="#FFFFFF" />
               </Pressable>
-            )}
+            ) : null}
           </View>
 
-          {photos.length > 1 && (
-            <>
-              <Pressable
-                style={[
-                  styles.arrow,
-                  styles.leftArrow,
-                ]}
-                onPress={previous}
-              >
-                <ChevronLeft
-                  size={23}
-                  color="#18181b"
-                />
-              </Pressable>
+          {currentPhoto?.isNew ? (
+            <View
+              pointerEvents="none"
+              style={[styles.newBadge, { backgroundColor: accentBg }]}
+            >
+              <Text style={[styles.newBadgeText, { color: accentFg }]}>
+                New
+              </Text>
+            </View>
+          ) : null}
 
-              <Pressable
-                style={[
-                  styles.arrow,
-                  styles.rightArrow,
-                ]}
-                onPress={next}
-              >
-                <ChevronRight
-                  size={23}
-                  color="#18181b"
-                />
-              </Pressable>
-            </>
-          )}
-
-          <View
-            style={
-              styles.dotsContainer
-            }
-          >
-            {photos.map(
-              (photo, photoIndex) => (
+          {photos.length > 1 ? (
+            <View pointerEvents="none" style={styles.dotsRow}>
+              {photos.map((photo, index) => (
                 <View
                   key={photo.id}
-                  style={[
-                    styles.dot,
-                    photoIndex ===
-                      safeIndex &&
-                      styles.activeDot,
-                  ]}
+                  style={[styles.dot, index === safeIndex && styles.activeDot]}
                 />
-              ),
-            )}
-          </View>
+              ))}
+            </View>
+          ) : null}
         </View>
       ) : (
-        <View
-          style={
-            styles.emptyCarousel
-          }
+        <Pressable
+          onPress={onAdd}
+          disabled={!canAdd}
+          style={({ pressed }) => [
+            styles.emptyBox,
+            {
+              backgroundColor: pressed ? colors.surfacePressed : colors.surface,
+              borderColor: colors.borderStrong,
+            },
+          ]}
         >
-          <ImagePlus
-            size={36}
-            color="#a1a1aa"
-            strokeWidth={1.5}
-          />
-
-          <Text
-            style={
-              styles.emptyTitle
-            }
+          <View
+            style={[
+              styles.emptyIcon,
+              {
+                backgroundColor: colors.background,
+                borderColor: colors.border,
+              },
+            ]}
           >
-            No photos yet
+            <ImagePlus size={24} strokeWidth={1.8} color={accentBg} />
+          </View>
+          <Text style={[styles.emptyTitle, { color: colors.text }]}>
+            Add photos
           </Text>
-
-          <Text
-            style={
-              styles.emptyDescription
-            }
-          >
-            Add photos to showcase
-            this place.
+          <Text style={[styles.emptySub, { color: colors.textMuted }]}>
+            Tap to pick up to {maxPhotos} photos (max 5 MB each)
           </Text>
-        </View>
+        </Pressable>
       )}
 
-      <View
-        style={
-          styles.photoInfoRow
-        }
-      >
-        <View>
-          <Text
-            style={
-              styles.photoCount
-            }
-          >
-            {photos.length} / 10 photos
+      {/* Footer Info + Add Button */}
+      <View style={styles.footerRow}>
+        <View style={styles.footerInfo}>
+          <Text style={[styles.countText, { color: colors.text }]}>
+            {photos.length} / {maxPhotos} photos
           </Text>
-
-          <Text
-            style={
-              styles.photoHint
-            }
-          >
-            Maximum 10 photos •
-            5 MB per image
+          <Text style={[styles.hintText, { color: colors.textMuted }]}>
+            JPG, PNG or WEBP · Max 5 MB per image
           </Text>
         </View>
 
         <Pressable
-          disabled={!canAdd}
-          style={[
-            styles.addButton,
-            !canAdd &&
-              styles.disabledAddButton,
-          ]}
           onPress={onAdd}
+          disabled={!canAdd}
+          style={({ pressed }) => [
+            styles.addBtn,
+            {
+              backgroundColor: accentBg,
+              opacity: !canAdd ? 0.4 : pressed ? 0.85 : 1,
+            },
+          ]}
         >
-          <ImagePlus
-            size={17}
-            color="#ffffff"
-          />
-
-          <Text
-            style={
-              styles.addButtonText
-            }
-          >
+          <ImagePlus size={16} strokeWidth={2.1} color={accentFg} />
+          <Text style={[styles.addBtnText, { color: accentFg }]}>
             Add Photos
           </Text>
         </Pressable>
@@ -271,17 +218,11 @@ export default function EditablePhotoCarousel({
 const styles = StyleSheet.create({
   carousel: {
     width: "100%",
-    height: 330,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
     overflow: "hidden",
-    borderRadius: 20,
-    backgroundColor: "#f4f4f5",
+    position: "relative",
   },
-
-  image: {
-    width: "100%",
-    height: "100%",
-  },
-
   topControls: {
     position: "absolute",
     top: 12,
@@ -291,139 +232,117 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
   },
-
-  counterBadge: {
+  counterPill: {
     paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 99,
-    backgroundColor:
-      "rgba(0,0,0,0.65)",
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: "rgba(10, 10, 10, 0.68)",
   },
-
   counterText: {
     fontSize: 11,
-    fontWeight: "600",
-    color: "#ffffff",
+    fontWeight: "700",
+    color: "#FFFFFF",
   },
-
-  removeButton: {
+  removeBtn: {
     width: 34,
     height: 34,
+    borderRadius: 17,
+    backgroundColor: "rgba(220, 38, 38, 0.9)",
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 99,
-    backgroundColor:
-      "rgba(220,38,38,0.9)",
   },
-
-  arrow: {
+  pressed: {
+    opacity: 0.75,
+  },
+  newBadge: {
     position: "absolute",
-    top: "45%",
-    width: 38,
-    height: 38,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 99,
-    backgroundColor:
-      "rgba(255,255,255,0.92)",
-  },
-
-  leftArrow: {
     left: 12,
-  },
-
-  rightArrow: {
-    right: 12,
-  },
-
-  dotsContainer: {
-    position: "absolute",
     bottom: 12,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  newBadgeText: {
+    fontSize: 10.5,
+    fontWeight: "700",
+  },
+  dotsRow: {
+    position: "absolute",
     left: 0,
     right: 0,
+    bottom: 12,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 5,
   },
-
   dot: {
-    width: 6,
-    height: 6,
-    borderRadius: 99,
-    backgroundColor:
-      "rgba(255,255,255,0.6)",
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+    backgroundColor: "rgba(255, 255, 255, 0.5)",
   },
-
   activeDot: {
-    width: 18,
-    backgroundColor:
-      "#ffffff",
+    width: 16,
+    backgroundColor: "#FFFFFF",
   },
-
-  emptyCarousel: {
+  emptyBox: {
     width: "100%",
-    height: 260,
-    alignItems: "center",
-    justifyContent: "center",
+    height: 210,
+    borderRadius: 18,
     borderWidth: 1,
     borderStyle: "dashed",
-    borderColor: "#d4d4d8",
-    borderRadius: 20,
-    backgroundColor: "#fafafa",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 24,
   },
-
+  emptyIcon: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 10,
+  },
   emptyTitle: {
-    marginTop: 10,
     fontSize: 15,
     fontWeight: "700",
-    color: "#3f3f46",
   },
-
-  emptyDescription: {
-    marginTop: 5,
+  emptySub: {
+    marginTop: 4,
     fontSize: 12,
-    color: "#71717a",
+    textAlign: "center",
   },
-
-  photoInfoRow: {
+  footerRow: {
+    marginTop: 14,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 12,
-    marginTop: 15,
   },
-
-  photoCount: {
-    fontSize: 14,
+  footerInfo: {
+    flex: 1,
+  },
+  countText: {
+    fontSize: 13.5,
     fontWeight: "700",
-    color: "#18181b",
   },
-
-  photoHint: {
-    marginTop: 3,
-    fontSize: 10,
-    color: "#71717a",
+  hintText: {
+    marginTop: 2,
+    fontSize: 11,
   },
-
-  addButton: {
-    minHeight: 43,
+  addBtn: {
+    height: 40,
+    paddingHorizontal: 14,
+    borderRadius: 12,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
-    paddingHorizontal: 13,
-    borderRadius: 12,
-    backgroundColor: "#2563eb",
   },
-
-  addButtonText: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#ffffff",
-  },
-
-  disabledAddButton: {
-    opacity: 0.4,
+  addBtnText: {
+    fontSize: 12.5,
+    fontWeight: "700",
   },
 });

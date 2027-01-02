@@ -1,84 +1,183 @@
 import {
+  ArrowUpLeft,
+  ArrowUpRight,
+  Clock,
+  Compass,
+  SearchX,
+} from "lucide-react-native";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Animated,
   FlatList,
+  Keyboard,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
-import { useEffect, useState } from "react";
-import { Search } from "lucide-react-native";
 
-import SearchBar from "../../components/search/SearchBar";
-import SearchResultCard from "../../components/search/SearchResultCard";
-import { searchApi } from "../../api/search.api";
-import { useDebounce } from "../../hooks/useDebounce";
-import { useRecentSearches } from "../../hooks/useRecentSearches";
+import { categoriesApi } from "@/api/categories.api";
+import { searchApi } from "@/api/search.api";
+import SearchBar from "@/components/search/SearchBar";
+import SearchResultCard from "@/components/search/SearchResultCard";
+import { useAppTheme } from "@/hooks/use-theme";
+import { useDebounce } from "@/hooks/useDebounce";
+import { useRecentSearches } from "@/hooks/useRecentSearches";
+
+const BRAND_BLUE = "#1D4ED8";
+
+type ResultFilter = "all" | "top_rated" | "verified";
+
+interface CategoryItem {
+  id: string;
+  name: string;
+  slug?: string;
+}
+
+const FILTER_OPTIONS: { key: ResultFilter; label: string }[] = [
+  { key: "all", label: "All" },
+  { key: "top_rated", label: "Top Rated" },
+  { key: "verified", label: "Verified" },
+];
 
 function SearchResultSkeleton() {
+  const { colors } = useAppTheme();
+  const pulse = useRef(new Animated.Value(0.45)).current;
+
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, {
+          toValue: 0.9,
+          duration: 720,
+          useNativeDriver: true,
+        }),
+        Animated.timing(pulse, {
+          toValue: 0.45,
+          duration: 720,
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [pulse]);
+
   return (
-    <View style={styles.skeletonCard}>
-      <View style={styles.skeletonImage} />
+    <Animated.View
+      style={[
+        styles.skeletonCard,
+        {
+          backgroundColor: colors.surface,
+          borderColor: colors.border,
+          opacity: pulse,
+        },
+      ]}
+    >
+      <View
+        style={[styles.skeletonImage, { backgroundColor: colors.background }]}
+      />
 
       <View style={styles.skeletonContent}>
-        <View style={styles.skeletonTitle} />
-        <View style={styles.skeletonLocation} />
-        <View style={styles.skeletonRating} />
+        <View
+          style={[styles.skeletonTitle, { backgroundColor: colors.background }]}
+        />
+        <View
+          style={[
+            styles.skeletonLocation,
+            { backgroundColor: colors.background },
+          ]}
+        />
+        <View
+          style={[styles.skeletonMeta, { backgroundColor: colors.background }]}
+        />
       </View>
-    </View>
+    </Animated.View>
   );
 }
 
 export default function SearchScreen() {
+  const { colors, isDark } = useAppTheme();
+  const { width } = useWindowDimensions();
+
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<any[]>([]);
-  const [suggestions, setSuggestions] = useState<any[]>([]);
+  const [categories, setCategories] = useState<CategoryItem[]>([]);
+  const [activeFilter, setActiveFilter] = useState<ResultFilter>("all");
   const [loading, setLoading] = useState(false);
-  const [showSuggestions, setShowSuggestions] = useState(false);
 
-  const debouncedQuery = useDebounce(query, 300);
+  const debouncedQuery = useDebounce(query, 280);
+  const { recentSearches, addSearch, clearSearches } = useRecentSearches();
 
-  const {
-    recentSearches,
-    addSearch,
-    clearSearches,
-  } = useRecentSearches();
+  const accentBg = isDark ? "#FFFFFF" : BRAND_BLUE;
+  const accentFg = isDark ? "#0A0A0A" : "#FFFFFF";
+
+  const trimmedQuery = query.trim();
+  const trimmedDebounced = debouncedQuery.trim();
+  const isDiscoveryMode = trimmedQuery.length === 0;
+  const isTypingPending =
+    trimmedQuery.length > 0 && trimmedQuery !== trimmedDebounced;
+
+  // 2-column category grid math
+  const categoryCardWidth = Math.floor((width - 32 - 10) / 2);
+
+  useEffect(() => {
+    let active = true;
+
+    const loadCategories = async () => {
+      try {
+        const res = await categoriesApi.getAll();
+        const list = Array.isArray(res?.data)
+          ? res.data
+          : Array.isArray(res?.data?.items)
+            ? res.data.items
+            : Array.isArray(res)
+              ? res
+              : [];
+
+        if (active) {
+          setCategories(list);
+        }
+      } catch {
+        // Categories are optional; discovery still works with recent searches
+      }
+    };
+
+    loadCategories();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
 
-    const search = async () => {
-      const trimmedQuery = debouncedQuery.trim();
-
-      if (!trimmedQuery) {
+    const runSearch = async () => {
+      if (!trimmedDebounced) {
         setResults([]);
-        setSuggestions([]);
         setLoading(false);
         return;
       }
 
       try {
         setLoading(true);
-
-        const response = await searchApi.searchPlaces(
-          trimmedQuery,
-        );
+        const response = await searchApi.searchPlaces(trimmedDebounced);
 
         if (cancelled) return;
 
-        const places = response?.data ?? [];
+        const places = Array.isArray(response?.data)
+          ? response.data
+          : Array.isArray(response?.data?.items)
+            ? response.data.items
+            : [];
 
         setResults(places);
-        setSuggestions(places.slice(0, 5));
       } catch (error: any) {
         if (cancelled) return;
-
-        console.log(
-          "Search Error:",
-          error.response?.data ?? error.message,
-        );
-
+        console.log("Search Error:", error.response?.data ?? error.message);
         setResults([]);
-        setSuggestions([]);
       } finally {
         if (!cancelled) {
           setLoading(false);
@@ -86,180 +185,353 @@ export default function SearchScreen() {
       }
     };
 
-    search();
-
+    runSearch();
     return () => {
       cancelled = true;
     };
-  }, [debouncedQuery]);
+  }, [trimmedDebounced]);
 
-  const handleSearchChange = (value: string) => {
+  const filteredResults = useMemo(() => {
+    if (activeFilter === "verified") {
+      return results.filter((item) => Boolean(item.isVerified));
+    }
+
+    if (activeFilter === "top_rated") {
+      return [...results].sort((a, b) => {
+        const ra = Number(a.averageRating ?? 0);
+        const rb = Number(b.averageRating ?? 0);
+        if (rb !== ra) return rb - ra;
+        return Number(b.totalReviews ?? 0) - Number(a.totalReviews ?? 0);
+      });
+    }
+
+    return results;
+  }, [results, activeFilter]);
+
+  const handleQueryChange = (value: string) => {
     setQuery(value);
-    setShowSuggestions(true);
+    if (!value.trim()) {
+      setActiveFilter("all");
+    }
   };
 
   const handleSubmit = () => {
-    const trimmedQuery = query.trim();
-
     if (!trimmedQuery) return;
-
     addSearch(trimmedQuery);
-    setShowSuggestions(false);
+    Keyboard.dismiss();
   };
 
-  const handleSuggestionPress = (place: any) => {
-    addSearch(place.name);
-    setQuery(place.name);
-    setShowSuggestions(false);
+  const handleSelectQuickQuery = (term: string) => {
+    setActiveFilter("all");
+    setQuery(term);
+    addSearch(term);
+    Keyboard.dismiss();
   };
 
-  const handleRecentSearchPress = (search: string) => {
-    setQuery(search);
-    setShowSuggestions(true);
+  const handleReset = () => {
+    setQuery("");
+    setActiveFilter("all");
+    Keyboard.dismiss();
   };
-
-  const showRecent = !query.trim();
 
   return (
-    <View style={styles.screen}>
-      <View style={styles.searchWrapper}>
+    <View style={[styles.screen, { backgroundColor: colors.background }]}>
+      {/* Top Search Header */}
+      <View
+        style={[
+          styles.header,
+          {
+            backgroundColor: colors.background,
+            borderBottomColor: colors.border,
+          },
+        ]}
+      >
+        {isDiscoveryMode ? (
+          <View style={styles.titleBlock}>
+            <Text style={[styles.pageTitle, { color: colors.text }]}>
+              Explore
+            </Text>
+            <Text style={[styles.pageSubtitle, { color: colors.textMuted }]}>
+              Search places, neighborhoods, or categories near you.
+            </Text>
+          </View>
+        ) : null}
+
         <SearchBar
           value={query}
-          onChange={handleSearchChange}
+          onChange={handleQueryChange}
           onSubmit={handleSubmit}
+          onCancel={handleReset}
+          loading={loading || isTypingPending}
         />
+
+        {/* Result Filter Row */}
+        {!isDiscoveryMode &&
+        !loading &&
+        !isTypingPending &&
+        results.length > 0 ? (
+          <View style={styles.filterBar}>
+            <View style={styles.filterPills}>
+              {FILTER_OPTIONS.map((opt) => {
+                const active = activeFilter === opt.key;
+                return (
+                  <Pressable
+                    key={opt.key}
+                    onPress={() => setActiveFilter(opt.key)}
+                    style={[
+                      styles.filterChip,
+                      {
+                        backgroundColor: active ? accentBg : colors.surface,
+                        borderColor: active ? accentBg : colors.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.filterChipText,
+                        { color: active ? accentFg : colors.textSecondary },
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <Text style={[styles.resultCount, { color: colors.textMuted }]}>
+              {filteredResults.length}{" "}
+              {filteredResults.length === 1 ? "result" : "results"}
+            </Text>
+          </View>
+        ) : null}
       </View>
 
-      {showSuggestions &&
-        suggestions.length > 0 &&
-        debouncedQuery.trim().length > 0 && (
-          <View style={styles.suggestions}>
-            {suggestions.map((place) => (
-              <Pressable
-                key={place.id}
-                onPress={() => handleSuggestionPress(place)}
-                style={styles.suggestion}
-              >
-                <Search
-                  size={18}
-                  color="#a1a1aa"
-                />
-
-                <View style={styles.suggestionContent}>
-                  <Text
-                    style={styles.suggestionName}
-                    numberOfLines={1}
-                  >
-                    {place.name}
-                  </Text>
-
-                  <Text
-                    style={styles.suggestionLocation}
-                    numberOfLines={1}
-                  >
-                    {place.city}, {place.state}
-                  </Text>
-                </View>
-              </Pressable>
-            ))}
-          </View>
-        )}
-
-      {showRecent && (
-        <View style={styles.recentSection}>
-          <View style={styles.recentHeader}>
-            <Text style={styles.recentTitle}>
-              Recent Searches
-            </Text>
-
-            {recentSearches.length > 0 && (
-              <Pressable onPress={clearSearches}>
-                <Text style={styles.clearText}>
-                  Clear
-                </Text>
-              </Pressable>
-            )}
-          </View>
-
-          {recentSearches.length === 0 ? (
-            <View style={styles.emptyRecent}>
-              <Search
-                size={55}
-                color="#d4d4d8"
-              />
-
-              <Text style={styles.emptyRecentText}>
-                No recent searches.
-              </Text>
-            </View>
-          ) : (
-            <View style={styles.recentList}>
-              {recentSearches.map((item) => (
-                <Pressable
-                  key={item}
-                  onPress={() =>
-                    handleRecentSearchPress(item)
-                  }
-                  style={styles.recentItem}
+      {/* Discovery Mode (Empty Query) */}
+      {isDiscoveryMode ? (
+        <ScrollView
+          style={styles.discoveryScroll}
+          contentContainerStyle={styles.discoveryContent}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+        >
+          {/* Recent Searches */}
+          {recentSearches.length > 0 ? (
+            <View style={styles.section}>
+              <View style={styles.sectionHeader}>
+                <Text
+                  style={[styles.sectionLabel, { color: colors.textMuted }]}
                 >
-                  <Search
-                    size={17}
-                    color="#71717a"
-                  />
+                  RECENT SEARCHES
+                </Text>
 
-                  <Text style={styles.recentItemText}>
-                    {item}
+                <Pressable onPress={clearSearches} hitSlop={8}>
+                  <Text style={[styles.clearText, { color: colors.danger }]}>
+                    Clear all
                   </Text>
                 </Pressable>
-              ))}
-            </View>
-          )}
-        </View>
-      )}
+              </View>
 
-      {debouncedQuery.trim().length > 0 && loading && (
+              <View
+                style={[
+                  styles.recentCard,
+                  {
+                    backgroundColor: colors.surface,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                {recentSearches.map((item, index) => {
+                  const isLast = index === recentSearches.length - 1;
+
+                  return (
+                    <View key={item}>
+                      <Pressable
+                        onPress={() => handleSelectQuickQuery(item)}
+                        style={({ pressed }) => [
+                          styles.recentRow,
+                          pressed && { backgroundColor: colors.surfacePressed },
+                        ]}
+                      >
+                        <Clock
+                          size={15}
+                          strokeWidth={2}
+                          color={colors.iconMuted}
+                        />
+                        <Text
+                          numberOfLines={1}
+                          style={[styles.recentText, { color: colors.text }]}
+                        >
+                          {item}
+                        </Text>
+                        <ArrowUpLeft
+                          size={15}
+                          strokeWidth={2}
+                          color={colors.iconMuted}
+                        />
+                      </Pressable>
+
+                      {!isLast ? (
+                        <View
+                          style={[
+                            styles.rowDivider,
+                            { backgroundColor: colors.border },
+                          ]}
+                        />
+                      ) : null}
+                    </View>
+                  );
+                })}
+              </View>
+            </View>
+          ) : null}
+
+          {/* Browse Categories */}
+          {categories.length > 0 ? (
+            <View style={styles.section}>
+              <View style={styles.sectionHeader}>
+                <Text
+                  style={[styles.sectionLabel, { color: colors.textMuted }]}
+                >
+                  BROWSE CATEGORIES
+                </Text>
+              </View>
+
+              <View style={styles.categoryGrid}>
+                {categories.map((cat) => (
+                  <Pressable
+                    key={cat.id || cat.slug || cat.name}
+                    onPress={() => handleSelectQuickQuery(cat.name)}
+                    style={({ pressed }) => [
+                      styles.categoryCard,
+                      {
+                        width: categoryCardWidth,
+                        backgroundColor: pressed
+                          ? colors.surfacePressed
+                          : colors.surface,
+                        borderColor: colors.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.categoryName, { color: colors.text }]}
+                    >
+                      {cat.name}
+                    </Text>
+                    <ArrowUpRight
+                      size={15}
+                      strokeWidth={2}
+                      color={colors.iconMuted}
+                    />
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+          ) : null}
+
+          {/* Clean Fallback When No History or Categories */}
+          {recentSearches.length === 0 && categories.length === 0 ? (
+            <View style={styles.emptyBlock}>
+              <View
+                style={[
+                  styles.emptyIconCircle,
+                  {
+                    backgroundColor: colors.surface,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                <Compass size={26} strokeWidth={1.7} color={colors.iconMuted} />
+              </View>
+              <Text style={[styles.emptyTitle, { color: colors.text }]}>
+                Find your next spot
+              </Text>
+              <Text style={[styles.emptySubtitle, { color: colors.textMuted }]}>
+                Search by place name, city, or neighborhood to explore local
+                recommendations.
+              </Text>
+            </View>
+          ) : null}
+        </ScrollView>
+      ) : loading || isTypingPending ? (
+        /* Loading Skeletons */
         <FlatList
-          data={[1, 2, 3, 4]}
-          keyExtractor={(item) => item.toString()}
+          data={[1, 2, 3, 4, 5]}
+          keyExtractor={(item) => String(item)}
           renderItem={() => <SearchResultSkeleton />}
-          contentContainerStyle={styles.resultsContent}
+          contentContainerStyle={styles.resultsList}
           showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+        />
+      ) : filteredResults.length === 0 ? (
+        /* Empty Results State */
+        <View style={styles.emptyBlock}>
+          <View
+            style={[
+              styles.emptyIconCircle,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            <SearchX size={26} strokeWidth={1.7} color={colors.iconMuted} />
+          </View>
+
+          <Text style={[styles.emptyTitle, { color: colors.text }]}>
+            {activeFilter === "verified" && results.length > 0
+              ? "No verified matches"
+              : "No places found"}
+          </Text>
+
+          <Text style={[styles.emptySubtitle, { color: colors.textMuted }]}>
+            {activeFilter === "verified" && results.length > 0
+              ? `None of the results for "${trimmedDebounced}" are verified yet.`
+              : `We couldn't find any places matching "${trimmedDebounced}". Try another keyword.`}
+          </Text>
+
+          <Pressable
+            onPress={
+              activeFilter !== "all" && results.length > 0
+                ? () => setActiveFilter("all")
+                : handleReset
+            }
+            style={({ pressed }) => [
+              styles.emptyCta,
+              {
+                backgroundColor: accentBg,
+                opacity: pressed ? 0.85 : 1,
+              },
+            ]}
+          >
+            <Text style={[styles.emptyCtaText, { color: accentFg }]}>
+              {activeFilter !== "all" && results.length > 0
+                ? "Show All Results"
+                : "Clear Search"}
+            </Text>
+          </Pressable>
+        </View>
+      ) : (
+        /* Live Results List */
+        <FlatList
+          data={filteredResults}
+          keyExtractor={(item) => String(item.id)}
+          renderItem={({ item }) => (
+            <SearchResultCard
+              place={item}
+              onBeforeNavigate={() => {
+                if (trimmedDebounced) {
+                  addSearch(trimmedDebounced);
+                }
+              }}
+            />
+          )}
+          contentContainerStyle={styles.resultsList}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
         />
       )}
-
-      {debouncedQuery.trim().length > 0 &&
-        !loading &&
-        results.length === 0 && (
-          <View style={styles.noResults}>
-            <Search
-              size={55}
-              color="#d4d4d8"
-            />
-
-            <Text style={styles.noResultsTitle}>
-              No places found
-            </Text>
-
-            <Text style={styles.noResultsText}>
-              Try another keyword.
-            </Text>
-          </View>
-        )}
-
-      {debouncedQuery.trim().length > 0 &&
-        !loading &&
-        results.length > 0 && (
-          <FlatList
-            data={results}
-            keyExtractor={(item) => item.id}
-            renderItem={({ item }) => (
-              <SearchResultCard place={item} />
-            )}
-            contentContainerStyle={styles.resultsContent}
-            showsVerticalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled"
-          />
-        )}
     </View>
   );
 }
@@ -267,172 +539,197 @@ export default function SearchScreen() {
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: "#ffffff",
   },
-
-  searchWrapper: {
+  header: {
     paddingHorizontal: 16,
-    paddingTop: 20,
+    paddingTop: 14,
     paddingBottom: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
-
-  suggestions: {
-    marginHorizontal: 16,
-    overflow: "hidden",
-    backgroundColor: "#ffffff",
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
-    borderRadius: 18,
+  titleBlock: {
+    marginBottom: 14,
   },
-
-  suggestion: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: "#f4f4f5",
+  pageTitle: {
+    fontSize: 26,
+    fontWeight: "800",
+    letterSpacing: -0.8,
   },
-
-  suggestionContent: {
-    flex: 1,
-    minWidth: 0,
+  pageSubtitle: {
+    marginTop: 4,
+    fontSize: 13.5,
+    lineHeight: 19,
   },
-
-  suggestionName: {
-    fontSize: 15,
-    fontWeight: "500",
-    color: "#18181b",
-  },
-
-  suggestionLocation: {
-    marginTop: 3,
-    fontSize: 13,
-    color: "#71717a",
-  },
-
-  recentSection: {
-    paddingHorizontal: 16,
-    marginTop: 22,
-  },
-
-  recentHeader: {
+  filterBar: {
+    marginTop: 12,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 14,
+    gap: 10,
   },
-
-  recentTitle: {
-    fontSize: 20,
+  filterPills: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  filterChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  filterChipText: {
+    fontSize: 12,
     fontWeight: "600",
-    color: "#18181b",
   },
-
+  resultCount: {
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  discoveryScroll: {
+    flex: 1,
+  },
+  discoveryContent: {
+    paddingHorizontal: 16,
+    paddingTop: 20,
+    paddingBottom: 32,
+    gap: 26,
+  },
+  section: {
+    gap: 10,
+  },
+  sectionHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 2,
+  },
+  sectionLabel: {
+    fontSize: 11,
+    fontWeight: "700",
+    letterSpacing: 1.3,
+  },
   clearText: {
-    fontSize: 14,
-    color: "#ef4444",
+    fontSize: 12.5,
+    fontWeight: "600",
   },
-
-  recentList: {
+  recentCard: {
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: "hidden",
+  },
+  recentRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    gap: 11,
+  },
+  recentText: {
+    flex: 1,
+    fontSize: 14.5,
+    fontWeight: "500",
+  },
+  rowDivider: {
+    height: StyleSheet.hairlineWidth,
+    marginLeft: 40,
+  },
+  categoryGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 10,
   },
-
-  recentItem: {
+  categoryCard: {
+    height: 54,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 14,
     flexDirection: "row",
     alignItems: "center",
-    gap: 7,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    backgroundColor: "#f4f4f5",
-    borderRadius: 999,
+    justifyContent: "space-between",
+    gap: 8,
   },
-
-  recentItemText: {
+  categoryName: {
+    flex: 1,
     fontSize: 14,
-    color: "#3f3f46",
+    fontWeight: "600",
+    letterSpacing: -0.15,
   },
-
-  emptyRecent: {
-    alignItems: "center",
-    justifyContent: "center",
-    paddingVertical: 50,
-  },
-
-  emptyRecentText: {
-    marginTop: 12,
-    fontSize: 14,
-    color: "#71717a",
-  },
-
-  resultsContent: {
+  resultsList: {
     paddingHorizontal: 16,
-    paddingBottom: 110,
+    paddingTop: 14,
+    paddingBottom: 32,
+    gap: 10,
   },
-
   skeletonCard: {
     flexDirection: "row",
-    width: "100%",
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: "#f4f4f5",
+    alignItems: "center",
+    padding: 10,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    gap: 12,
   },
-
   skeletonImage: {
-    width: 90,
-    height: 90,
-    borderRadius: 14,
-    backgroundColor: "#e4e4e7",
+    width: 84,
+    height: 84,
+    borderRadius: 13,
   },
-
   skeletonContent: {
     flex: 1,
-    paddingLeft: 14,
-    justifyContent: "center",
+    gap: 9,
   },
-
   skeletonTitle: {
-    width: "65%",
-    height: 17,
+    width: "66%",
+    height: 15,
     borderRadius: 6,
-    backgroundColor: "#e4e4e7",
-    marginBottom: 12,
   },
-
   skeletonLocation: {
-    width: "80%",
-    height: 13,
+    width: "82%",
+    height: 12,
     borderRadius: 6,
-    backgroundColor: "#e4e4e7",
-    marginBottom: 10,
   },
-
-  skeletonRating: {
-    width: "35%",
-    height: 13,
-    borderRadius: 6,
-    backgroundColor: "#e4e4e7",
+  skeletonMeta: {
+    width: "44%",
+    height: 18,
+    borderRadius: 9,
   },
-
-  noResults: {
+  emptyBlock: {
+    flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: 70,
+    paddingHorizontal: 32,
+    paddingVertical: 64,
   },
-
-  noResultsTitle: {
-    marginTop: 14,
-    fontSize: 22,
-    fontWeight: "600",
-    color: "#18181b",
+  emptyIconCircle: {
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 14,
   },
-
-  noResultsText: {
+  emptyTitle: {
+    fontSize: 18,
+    fontWeight: "700",
+    letterSpacing: -0.3,
+    textAlign: "center",
+  },
+  emptySubtitle: {
     marginTop: 6,
+    fontSize: 13.5,
+    lineHeight: 20,
+    textAlign: "center",
+  },
+  emptyCta: {
+    marginTop: 20,
+    height: 44,
+    paddingHorizontal: 20,
+    borderRadius: 999,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  emptyCtaText: {
     fontSize: 14,
-    color: "#71717a",
+    fontWeight: "700",
   },
 });

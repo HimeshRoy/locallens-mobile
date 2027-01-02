@@ -1,89 +1,109 @@
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from "expo-router";
-import { useEffect } from "react";
-import { ActivityIndicator, View, useColorScheme } from "react-native";
-
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  DarkTheme,
+  DefaultTheme,
+  Stack,
+  ThemeProvider,
+  usePathname,
+  useRootNavigationState,
+  useRouter,
+} from "expo-router";
+import { StatusBar } from "expo-status-bar";
+import { useEffect, useMemo } from "react";
+import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+
+import { useAppTheme } from "@/hooks/use-theme";
+import { usePushNotifications } from "@/hooks/usePushNotifications";
 import { useAuthStore } from "@/store/auth.store";
-import { Alert } from "react-native";
-import { updateService } from "@/services/update.service";
+import { useThemeStore } from "@/store/theme.store";
 
 const queryClient = new QueryClient();
 
 export default function RootLayout() {
-  const colorScheme = useColorScheme();
+  const { colors, isDark } = useAppTheme();
+  const router = useRouter();
+  const pathname = usePathname();
+  const navigationState = useRootNavigationState();
 
   const user = useAuthStore((state) => state.user);
   const isLoading = useAuthStore((state) => state.isLoading);
   const restoreAuth = useAuthStore((state) => state.restoreAuth);
+  const restoreTheme = useThemeStore((state) => state.restoreTheme);
+
+  const isNavigationReady = !isLoading && Boolean(navigationState?.key);
+  usePushNotifications(isNavigationReady);
 
   useEffect(() => {
     restoreAuth();
-  }, [restoreAuth]);
+    restoreTheme();
+  }, [restoreAuth, restoreTheme]);
 
   useEffect(() => {
-    const checkUpdate = async () => {
-      const latest = await updateService.checkForUpdate();
+    if (isLoading || !navigationState?.key) return;
 
-      if (!latest) return;
+    const inAuthGroup = pathname.startsWith("/auth");
 
-      Alert.alert(
-        "Update Available",
-        `A new version of LocalLens (${latest.version}) is available.\n\n${latest.releaseNotes}`,
-        [
-          {
-            text: "Later",
-            style: "cancel",
-          },
-          {
-            text: "Update Now",
-            onPress: async () => {
-              try {
-                await updateService.downloadAndInstall(latest.apkUrl);
-              } catch {
-                Alert.alert(
-                  "Update Failed",
-                  "Unable to download the update. Please try again later.",
-                );
-              }
-            },
-          },
-        ],
-      );
+    if (!user && !inAuthGroup) {
+      router.replace("/auth/login");
+    } else if (user && inAuthGroup) {
+      router.replace("/(tabs)");
+    }
+  }, [isLoading, user, pathname, navigationState?.key, router]);
+
+  const navigationTheme = useMemo(() => {
+    const base = isDark ? DarkTheme : DefaultTheme;
+    return {
+      ...base,
+      colors: {
+        ...base.colors,
+        primary: colors.accent,
+        background: colors.background,
+        card: colors.background,
+        text: colors.text,
+        border: colors.border,
+        notification: colors.danger,
+      },
     };
-
-    checkUpdate();
-  }, []);
+  }, [isDark, colors]);
 
   if (isLoading) {
     return (
-      <View style={styles.loading}>
-        <ActivityIndicator size="large" color="#2563eb" />
-      </View>
+      <SafeAreaProvider>
+        <View style={[styles.loading, { backgroundColor: colors.background }]}>
+          <StatusBar style={isDark ? "light" : "dark"} />
+          <ActivityIndicator size="large" color={colors.text} />
+        </View>
+      </SafeAreaProvider>
     );
   }
 
   return (
-    <QueryClientProvider client={queryClient}>
-      <ThemeProvider value={colorScheme === "dark" ? DarkTheme : DefaultTheme}>
-        <Stack screenOptions={{ headerShown: false }}>
-          <Stack.Protected guard={!!user}>
+    <SafeAreaProvider>
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider value={navigationTheme}>
+          <StatusBar style={isDark ? "light" : "dark"} />
+          <Stack
+            initialRouteName={user ? "(tabs)" : "auth/login"}
+            screenOptions={{
+              headerShown: false,
+              contentStyle: { backgroundColor: colors.background },
+            }}
+          >
             <Stack.Screen name="(tabs)" />
-          </Stack.Protected>
-
-          <Stack.Protected guard={!user}>
             <Stack.Screen name="auth/login" />
             <Stack.Screen name="auth/register" />
-          </Stack.Protected>
-        </Stack>
-      </ThemeProvider>
-    </QueryClientProvider>
+          </Stack>
+        </ThemeProvider>
+      </QueryClientProvider>
+    </SafeAreaProvider>
   );
 }
 
-const styles = {
+const styles = StyleSheet.create({
   loading: {
     flex: 1,
-    alignItems: "center" as const,
-    justifyContent: "center" as const,
+    alignItems: "center",
+    justifyContent: "center",
   },
-};
+});

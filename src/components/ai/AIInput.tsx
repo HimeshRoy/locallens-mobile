@@ -1,10 +1,18 @@
+import { ArrowUp } from "lucide-react-native";
+import { useRef, useState } from "react";
 import {
+  Animated,
+  Easing,
+  Platform,
   Pressable,
   StyleSheet,
   TextInput,
   View,
 } from "react-native";
-import { Send } from "lucide-react-native";
+
+import { useAppTheme } from "@/hooks/use-theme";
+
+const BRAND_BLUE = "#1D4ED8";
 
 interface AIInputProps {
   value: string;
@@ -13,90 +21,112 @@ interface AIInputProps {
   disabled?: boolean;
 }
 
-const AIInput = ({
+export default function AIInput({
   value,
   onChange,
   onSend,
   disabled = false,
-}: AIInputProps) => {
+}: AIInputProps) {
+  const { colors, isDark } = useAppTheme();
+  const [focused, setFocused] = useState(false);
+  const btnScale = useRef(new Animated.Value(1)).current;
+
+  const accentBg = isDark ? "#FFFFFF" : BRAND_BLUE;
+  const accentFg = isDark ? "#0A0A0A" : "#FFFFFF";
   const canSend = value.trim().length > 0 && !disabled;
 
+  const animateBtn = (toValue: number) => {
+    Animated.timing(btnScale, {
+      toValue,
+      duration: 90,
+      easing: Easing.out(Easing.quad),
+      useNativeDriver: true,
+    }).start();
+  };
+
   return (
-    <View style={styles.container}>
+    <View
+      style={[
+        styles.container,
+        {
+          backgroundColor: colors.surface,
+          borderColor: focused ? accentBg : colors.border,
+        },
+      ]}
+    >
       <TextInput
         value={value}
         onChangeText={onChange}
-        placeholder="Message LocalLens AI..."
-        placeholderTextColor="#a1a1aa"
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        placeholder="Ask LocalLens AI..."
+        placeholderTextColor={colors.textMuted}
         multiline
         maxLength={2000}
-        style={styles.input}
         editable={!disabled}
         returnKeyType="default"
         blurOnSubmit={false}
+        style={[styles.input, { color: colors.text }]}
       />
 
       <Pressable
         onPress={onSend}
         disabled={!canSend}
-        style={[
-          styles.sendButton,
-          !canSend && styles.sendButtonDisabled,
-        ]}
+        onPressIn={() => canSend && animateBtn(0.9)}
+        onPressOut={() => animateBtn(1)}
+        accessibilityRole="button"
+        accessibilityLabel="Send message"
       >
-        <Send
-          size={17}
-          color="#ffffff"
-        />
+        <Animated.View
+          style={[
+            styles.sendButton,
+            {
+              backgroundColor: canSend ? accentBg : colors.background,
+              borderColor: canSend ? accentBg : colors.border,
+              transform: [{ scale: btnScale }],
+            },
+          ]}
+        >
+          <ArrowUp
+            size={18}
+            strokeWidth={2.5}
+            color={canSend ? accentFg : colors.iconMuted}
+          />
+        </Animated.View>
       </Pressable>
     </View>
   );
-};
-
-export default AIInput;
+}
 
 const styles = StyleSheet.create({
   container: {
     flexDirection: "row",
     alignItems: "flex-end",
     gap: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    backgroundColor: "#ffffff",
+    paddingLeft: 16,
+    paddingRight: 6,
+    paddingVertical: 6,
+    borderRadius: 25,
     borderWidth: 1,
-    borderColor: "#e4e4e7",
-    borderRadius: 24,
-    shadowColor: "#000000",
-    shadowOffset: {
-      width: 0,
-      height: 2,
-    },
-    shadowOpacity: 0.06,
-    shadowRadius: 8,
-    elevation: 2,
   },
-
   input: {
     flex: 1,
-    maxHeight: 110,
-    minHeight: 40,
-    paddingHorizontal: 8,
-    paddingVertical: 9,
+    minHeight: 36,
+    maxHeight: 108,
+    paddingTop: Platform.OS === "ios" ? 8 : 6,
+    paddingBottom: Platform.OS === "ios" ? 8 : 6,
+    paddingHorizontal: 0,
     fontSize: 15,
-    lineHeight: 21,
-    color: "#18181b",
+    lineHeight: 20,
+    textAlignVertical: "center",
+    ...(Platform.OS === "android" ? { includeFontPadding: false } : {}),
   },
-
   sendButton: {
-    width: 40,
-    height: 40,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#2563eb",
-    borderRadius: 20,
-  },
-
-  sendButtonDisabled: {
-    opacity: 0.45,
   },
 });

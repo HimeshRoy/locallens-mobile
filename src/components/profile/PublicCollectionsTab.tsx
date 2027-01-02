@@ -1,12 +1,17 @@
+import { useRouter } from "expo-router";
 import { Folder } from "lucide-react-native";
 import {
   Image,
   Pressable,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
-import { useRouter } from "expo-router";
+
+import { useAppTheme } from "@/hooks/use-theme";
+
+const GAP = 2;
 
 interface PublicCollectionsTabProps {
   profile: any;
@@ -16,23 +21,27 @@ export default function PublicCollectionsTab({
   profile,
 }: PublicCollectionsTabProps) {
   const router = useRouter();
+  const { colors } = useAppTheme();
+  const { width } = useWindowDimensions();
 
   const collections = profile?.collections ?? [];
+  const tileSize = Math.floor((width - GAP * 2) / 3);
 
   if (!collections.length) {
     return (
       <View style={styles.empty}>
-        <Folder
-          size={30}
-          strokeWidth={1.5}
-          color="#a1a1aa"
-        />
-
-        <Text style={styles.emptyTitle}>
+        <View
+          style={[
+            styles.emptyIcon,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}
+        >
+          <Folder size={24} strokeWidth={1.6} color={colors.iconMuted} />
+        </View>
+        <Text style={[styles.emptyTitle, { color: colors.text }]}>
           No collections yet
         </Text>
-
-        <Text style={styles.emptyText}>
+        <Text style={[styles.emptyText, { color: colors.textMuted }]}>
           Collections from this user will appear here.
         </Text>
       </View>
@@ -46,38 +55,36 @@ export default function PublicCollectionsTab({
           key={collection.id}
           style={({ pressed }) => [
             styles.card,
+            {
+              width: tileSize,
+              height: tileSize,
+              backgroundColor: colors.surface,
+            },
             pressed && styles.cardPressed,
           ]}
-          onPress={() =>
-            router.push(
-              `/collections/${collection.id}` as any
-            )
-          }
+          onPress={() => router.push(`/collections/${collection.id}` as any)}
         >
-          <Image
-            source={{
-              uri:
-                collection.coverImage ||
-                "https://placehold.co/400x400/e4e4e7/71717a?text=Collection",
-            }}
-            style={styles.image}
-          />
+          {collection.coverImage ? (
+            <Image
+              source={{ uri: collection.coverImage }}
+              style={styles.image}
+            />
+          ) : (
+            <View style={styles.fallbackCover}>
+              <Folder size={26} strokeWidth={1.6} color={colors.iconMuted} />
+            </View>
+          )}
 
           <View style={styles.overlay} />
 
           <View style={styles.info}>
-            <Text
-              style={styles.name}
-              numberOfLines={1}
-            >
-              {collection.emoji
-                ? `${collection.emoji} `
-                : ""}
+            <Text style={styles.name} numberOfLines={1}>
+              {collection.emoji ? `${collection.emoji} ` : ""}
               {collection.name}
             </Text>
-
             <Text style={styles.count}>
-              {collection.placesCount ?? 0} places
+              {collection.placesCount ?? 0}{" "}
+              {(collection.placesCount ?? 0) === 1 ? "place" : "places"}
             </Text>
           </View>
         </Pressable>
@@ -91,75 +98,75 @@ const styles = StyleSheet.create({
     width: "100%",
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 4,
-    paddingTop: 6,
-    paddingBottom: 120,
+    gap: GAP,
+    paddingTop: GAP,
+    paddingBottom: 32,
   },
-
   card: {
-    width: "32.4%",
-    aspectRatio: 1,
     overflow: "hidden",
-    borderRadius: 14,
-    backgroundColor: "#f4f4f5",
+    position: "relative",
   },
-
   cardPressed: {
-    opacity: 0.8,
+    opacity: 0.82,
   },
-
   image: {
     width: "100%",
     height: "100%",
+    resizeMode: "cover",
   },
-
+  fallbackCover: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingBottom: 18,
+  },
   overlay: {
     position: "absolute",
     left: 0,
     right: 0,
     bottom: 0,
-    height: "55%",
-    backgroundColor: "rgba(0,0,0,0.35)",
+    height: "56%",
+    backgroundColor: "rgba(0, 0, 0, 0.48)",
   },
-
   info: {
     position: "absolute",
     left: 8,
     right: 8,
     bottom: 8,
   },
-
   name: {
     fontSize: 12,
-    fontWeight: "600",
-    color: "#ffffff",
+    fontWeight: "700",
+    color: "#FFFFFF",
   },
-
   count: {
-    marginTop: 2,
-    fontSize: 9,
+    marginTop: 1,
+    fontSize: 10,
     fontWeight: "500",
-    color: "#e4e4e7",
+    color: "rgba(255, 255, 255, 0.82)",
   },
-
   empty: {
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 30,
-    paddingVertical: 60,
+    paddingHorizontal: 32,
+    paddingVertical: 56,
   },
-
+  emptyIcon: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   emptyTitle: {
-    marginTop: 12,
+    marginTop: 14,
     fontSize: 16,
-    fontWeight: "600",
-    color: "#18181b",
+    fontWeight: "700",
   },
-
   emptyText: {
     marginTop: 5,
     fontSize: 13,
-    color: "#71717a",
     textAlign: "center",
   },
 });

@@ -1,6 +1,17 @@
-import { MapPin } from "lucide-react-native";
-import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
+import { MapPin } from "lucide-react-native";
+import {
+  Image,
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
+
+import { useAppTheme } from "@/hooks/use-theme";
+
+const GAP = 2;
 
 interface PublicPlacesTabProps {
   profile: any;
@@ -8,17 +19,27 @@ interface PublicPlacesTabProps {
 
 export default function PublicPlacesTab({ profile }: PublicPlacesTabProps) {
   const router = useRouter();
+  const { colors } = useAppTheme();
+  const { width } = useWindowDimensions();
 
   const places = profile?.places ?? [];
+  const tileSize = Math.floor((width - GAP * 2) / 3);
 
   if (!places.length) {
     return (
       <View style={styles.empty}>
-        <MapPin size={30} strokeWidth={1.5} color="#a1a1aa" />
-
-        <Text style={styles.emptyTitle}>No places added yet</Text>
-
-        <Text style={styles.emptyText}>
+        <View
+          style={[
+            styles.emptyIcon,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}
+        >
+          <MapPin size={24} strokeWidth={1.6} color={colors.iconMuted} />
+        </View>
+        <Text style={[styles.emptyTitle, { color: colors.text }]}>
+          No places added yet
+        </Text>
+        <Text style={[styles.emptyText, { color: colors.textMuted }]}>
           Places added by this user will appear here.
         </Text>
       </View>
@@ -30,17 +51,24 @@ export default function PublicPlacesTab({ profile }: PublicPlacesTabProps) {
       {places.map((place: any) => (
         <Pressable
           key={place.id}
-          style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
+          style={({ pressed }) => [
+            styles.card,
+            {
+              width: tileSize,
+              height: tileSize,
+              backgroundColor: colors.surface,
+            },
+            pressed && styles.cardPressed,
+          ]}
           onPress={() => router.push(`/places/${place.slug}` as any)}
         >
-          <Image
-            source={{
-              uri:
-                place.coverImage ||
-                "https://placehold.co/400x400/e4e4e7/71717a?text=No+Image",
-            }}
-            style={styles.image}
-          />
+          {place.coverImage ? (
+            <Image source={{ uri: place.coverImage }} style={styles.image} />
+          ) : (
+            <View style={styles.fallbackCover}>
+              <MapPin size={24} strokeWidth={1.6} color={colors.iconMuted} />
+            </View>
+          )}
 
           <View style={styles.overlay} />
 
@@ -48,7 +76,6 @@ export default function PublicPlacesTab({ profile }: PublicPlacesTabProps) {
             <Text style={styles.placeName} numberOfLines={1}>
               {place.name}
             </Text>
-
             {place.city ? (
               <Text style={styles.location} numberOfLines={1}>
                 {place.city}
@@ -67,74 +94,74 @@ const styles = StyleSheet.create({
     width: "100%",
     flexDirection: "row",
     flexWrap: "wrap",
-    justifyContent: "space-between",
-    paddingTop: 6,
-    paddingBottom: 120,
+    gap: GAP,
+    paddingTop: GAP,
+    paddingBottom: 32,
   },
-
   card: {
-    width: "32%",
-    aspectRatio: 1,
     overflow: "hidden",
-    borderRadius: 14,
-    backgroundColor: "#f4f4f5",
+    position: "relative",
   },
-
   cardPressed: {
-    opacity: 0.8,
+    opacity: 0.82,
   },
-
   image: {
     width: "100%",
     height: "100%",
+    resizeMode: "cover",
   },
-
+  fallbackCover: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingBottom: 18,
+  },
   overlay: {
     position: "absolute",
     left: 0,
     right: 0,
     bottom: 0,
-    height: "55%",
-    backgroundColor: "rgba(0,0,0,0.35)",
+    height: "56%",
+    backgroundColor: "rgba(0, 0, 0, 0.48)",
   },
-
   info: {
     position: "absolute",
     left: 8,
     right: 8,
     bottom: 8,
   },
-
   placeName: {
     fontSize: 12,
-    fontWeight: "600",
-    color: "#ffffff",
+    fontWeight: "700",
+    color: "#FFFFFF",
   },
-
   location: {
-    marginTop: 2,
-    fontSize: 9,
-    color: "#e4e4e7",
+    marginTop: 1,
+    fontSize: 10,
+    color: "rgba(255, 255, 255, 0.82)",
   },
-
   empty: {
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 30,
-    paddingVertical: 60,
+    paddingHorizontal: 32,
+    paddingVertical: 56,
   },
-
+  emptyIcon: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   emptyTitle: {
-    marginTop: 12,
+    marginTop: 14,
     fontSize: 16,
-    fontWeight: "600",
-    color: "#18181b",
+    fontWeight: "700",
   },
-
   emptyText: {
     marginTop: 5,
     fontSize: 13,
-    color: "#71717a",
     textAlign: "center",
   },
 });

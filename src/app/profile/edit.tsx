@@ -1,4 +1,9 @@
+import * as ImagePicker from "expo-image-picker";
+import { useRouter } from "expo-router";
+import { ArrowLeft, Camera, Check, X } from "lucide-react-native";
+import { useEffect, useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
   Image,
   KeyboardAvoidingView,
@@ -8,33 +13,49 @@ import {
   StyleSheet,
   Text,
   TextInput,
-  View,
   ToastAndroid,
+  View,
 } from "react-native";
-import { useEffect, useState } from "react";
-import { useRouter } from "expo-router";
-import * as ImagePicker from "expo-image-picker";
-import {
-  Camera,
-  Check,
-  LoaderCircle,
-} from "lucide-react-native";
-
-import Navbar from "../../components/Navbar";
-import { useMyProfile } from "../../hooks/useMyProfile";
-import { useUpdateProfile } from "../../hooks/useUpdateProfile";
-import { useCheckUsername } from "../../hooks/useCheckUsername";
-import { useUploadAvatar } from "../../hooks/useUploadAvatar";
 import { SafeAreaView } from "react-native-safe-area-context";
+
+import { useAppTheme } from "@/hooks/use-theme";
+import { useCheckUsername } from "@/hooks/useCheckUsername";
+import { useMyProfile } from "@/hooks/useMyProfile";
+import { useUpdateProfile } from "@/hooks/useUpdateProfile";
+import { useUploadAvatar } from "@/hooks/useUploadAvatar";
+
+const BRAND_BLUE = "#1D4ED8";
+
+const showFeedback = (message: string, title = "Notice") => {
+  if (Platform.OS === "android") {
+    ToastAndroid.show(message, ToastAndroid.SHORT);
+  } else {
+    Alert.alert(title, message);
+  }
+};
+
+const getInitials = (fullName?: string, username?: string) => {
+  const source = (fullName || username || "").trim();
+  if (!source) return "U";
+  const parts = source.split(/\s+/);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  return source.slice(0, 2).toUpperCase();
+};
 
 export default function EditProfileScreen() {
   const router = useRouter();
+  const { colors, isDark } = useAppTheme();
 
   const { data, isLoading } = useMyProfile();
   const updateProfile = useUpdateProfile();
   const uploadAvatar = useUploadAvatar();
 
   const profile = data?.data;
+
+  const accentBg = isDark ? "#FFFFFF" : BRAND_BLUE;
+  const accentFg = isDark ? "#0A0A0A" : "#FFFFFF";
 
   const [form, setForm] = useState({
     fullName: "",
@@ -43,13 +64,11 @@ export default function EditProfileScreen() {
     city: "",
     country: "",
   });
-
   const [preview, setPreview] = useState<string | null>(null);
+  const [focusedField, setFocusedField] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!profile) {
-      return;
-    }
+    if (!profile) return;
 
     setForm({
       fullName: profile.fullName ?? "",
@@ -58,17 +77,16 @@ export default function EditProfileScreen() {
       city: profile.city ?? "",
       country: profile.country ?? "",
     });
-
     setPreview(profile.avatar ?? null);
   }, [profile]);
 
-  const usernameChanged =
-    form.username.trim() !== (profile?.username ?? "");
+  const trimmedUsername = form.username.trim();
+  const usernameChanged = trimmedUsername !== (profile?.username ?? "");
 
-  const {
-    data: usernameData,
-    isLoading: checkingUsername,
-  } = useCheckUsername(form.username);
+  const { data: usernameData, isLoading: checkingUsername } = useCheckUsername(
+    trimmedUsername,
+    usernameChanged && trimmedUsername.length >= 3,
+  );
 
   const usernameAvailable = usernameChanged
     ? usernameData?.data?.available
@@ -81,13 +99,17 @@ export default function EditProfileScreen() {
     form.city !== (profile?.city ?? "") ||
     form.country !== (profile?.country ?? "");
 
+  const canSave =
+    hasProfileChanges &&
+    form.fullName.trim().length > 0 &&
+    trimmedUsername.length >= 3 &&
+    !checkingUsername &&
+    usernameAvailable !== false &&
+    !updateProfile.isPending &&
+    !uploadAvatar.isPending;
+
   const updateField = (
-    field:
-      | "fullName"
-      | "username"
-      | "bio"
-      | "city"
-      | "country",
+    field: "fullName" | "username" | "bio" | "city" | "country",
     value: string,
   ) => {
     setForm((previous) => ({
@@ -97,9 +119,7 @@ export default function EditProfileScreen() {
   };
 
   const handleAvatarPress = async () => {
-    if (uploadAvatar.isPending) {
-      return;
-    }
+    if (uploadAvatar.isPending) return;
 
     try {
       const permission =
@@ -113,19 +133,14 @@ export default function EditProfileScreen() {
         return;
       }
 
-      const result =
-        await ImagePicker.launchImageLibraryAsync({
-          mediaTypes: ["images"],
-          allowsEditing: true,
-          aspect: [1, 1],
-          quality: 0.85,
-        });
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.85,
+      });
 
-      if (
-        result.canceled ||
-        !result.assets ||
-        result.assets.length === 0
-      ) {
+      if (result.canceled || !result.assets || result.assets.length === 0) {
         return;
       }
 
@@ -137,81 +152,51 @@ export default function EditProfileScreen() {
       try {
         await uploadAvatar.mutateAsync({
           uri: asset.uri,
-          name:
-            asset.fileName ??
-            `avatar-${Date.now()}.jpg`,
-          type:
-            asset.mimeType ??
-            "image/jpeg",
+          name: asset.fileName ?? `avatar-${Date.now()}.jpg`,
+          type: asset.mimeType ?? "image/jpeg",
         });
 
-        ToastAndroid.show(
-          "Profile photo updated successfully.",
-          ToastAndroid.SHORT,
-        );
+        showFeedback("Profile photo updated.", "Updated");
       } catch (error: any) {
         setPreview(previousAvatar);
-
         console.log(
           "Avatar Upload Error:",
           error.response?.data ?? error.message,
         );
-
-        ToastAndroid.show(
+        showFeedback(
           error.response?.data?.message ??
             "Unable to update your profile photo.",
-          ToastAndroid.SHORT,
+          "Upload failed",
         );
       }
     } catch (error: any) {
-      console.log(
-        "Image Picker Error:",
-        error.message,
-      );
-
-      ToastAndroid.show(
-        "Unable to select a profile photo.",
-        ToastAndroid.SHORT,
-      );
+      console.log("Image Picker Error:", error.message);
+      showFeedback("Unable to select a profile photo.", "Error");
     }
   };
 
   const handleSave = async () => {
-    if (!profile) {
-      return;
-    }
+    if (!profile) return;
 
     if (!form.fullName.trim()) {
+      Alert.alert("Full name required", "Please enter your full name.");
+      return;
+    }
+
+    if (trimmedUsername.length < 3) {
       Alert.alert(
-        "Full name required",
-        "Please enter your full name.",
+        "Invalid username",
+        "Username must be at least 3 characters.",
       );
       return;
     }
 
-    if (!form.username.trim()) {
-      Alert.alert(
-        "Username required",
-        "Please enter a username.",
-      );
+    if (usernameChanged && !checkingUsername && usernameAvailable === false) {
+      Alert.alert("Username unavailable", "Please choose another username.");
       return;
     }
 
-    if (
-      usernameChanged &&
-      !checkingUsername &&
-      usernameAvailable === false
-    ) {
-      Alert.alert(
-        "Username unavailable",
-        "Please choose another username.",
-      );
-      return;
-    }
-
-    if (checkingUsername) {
-      return;
-    }
+    if (checkingUsername) return;
 
     if (!hasProfileChanges) {
       router.back();
@@ -221,44 +206,34 @@ export default function EditProfileScreen() {
     try {
       await updateProfile.mutateAsync({
         fullName: form.fullName.trim(),
-        username: form.username.trim(),
+        username: trimmedUsername,
         bio: form.bio.trim(),
         city: form.city.trim(),
         country: form.country.trim(),
       });
 
-      ToastAndroid.show(
-        "Profile updated successfully.",
-        ToastAndroid.SHORT,
-      );
-
+      showFeedback("Profile updated.", "Saved");
       router.back();
     } catch (error: any) {
       console.log(
         "Update Profile Error:",
         error.response?.data ?? error.message,
       );
-
-      ToastAndroid.show(
-        error.response?.data?.message ??
-          "Unable to update your profile.",
-        ToastAndroid.SHORT,
+      showFeedback(
+        error.response?.data?.message ?? "Unable to update your profile.",
+        "Update failed",
       );
     }
   };
 
   if (isLoading) {
     return (
-      <SafeAreaView style={styles.screen}>
-        <Navbar />
-
+      <SafeAreaView
+        style={[styles.screen, { backgroundColor: colors.background }]}
+      >
         <View style={styles.loading}>
-          <LoaderCircle
-            size={28}
-            color="#2563eb"
-          />
-
-          <Text style={styles.loadingText}>
+          <ActivityIndicator size="large" color={accentBg} />
+          <Text style={[styles.loadingText, { color: colors.textMuted }]}>
             Loading profile...
           </Text>
         </View>
@@ -268,19 +243,21 @@ export default function EditProfileScreen() {
 
   if (!profile) {
     return (
-      <SafeAreaView style={styles.screen}>
-        <Navbar />
-
+      <SafeAreaView
+        style={[styles.screen, { backgroundColor: colors.background }]}
+      >
         <View style={styles.loading}>
-          <Text style={styles.errorText}>
+          <Text style={[styles.errorText, { color: colors.textSecondary }]}>
             Unable to load profile.
           </Text>
-
           <Pressable
             onPress={() => router.back()}
-            style={styles.backButtonSmall}
+            style={[
+              styles.backButtonSmall,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
           >
-            <Text style={styles.backButtonSmallText}>
+            <Text style={[styles.backButtonSmallText, { color: colors.text }]}>
               Go Back
             </Text>
           </Pressable>
@@ -290,16 +267,43 @@ export default function EditProfileScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.screen}>
-      <Navbar />
+    <SafeAreaView
+      style={[styles.screen, { backgroundColor: colors.background }]}
+    >
+      {/* Top Sub-Screen Bar */}
+      <View
+        style={[
+          styles.topBar,
+          {
+            backgroundColor: colors.background,
+            borderBottomColor: colors.border,
+          },
+        ]}
+      >
+        <Pressable
+          onPress={() => router.back()}
+          hitSlop={10}
+          style={({ pressed }) => [
+            styles.iconBtn,
+            {
+              backgroundColor: pressed ? colors.surfacePressed : colors.surface,
+              borderColor: colors.border,
+            },
+          ]}
+        >
+          <ArrowLeft size={19} strokeWidth={2.2} color={colors.text} />
+        </Pressable>
+
+        <Text style={[styles.topTitle, { color: colors.text }]}>
+          Edit Profile
+        </Text>
+
+        <View style={styles.topBarSpacer} />
+      </View>
 
       <KeyboardAvoidingView
         style={styles.keyboard}
-        behavior={
-          Platform.OS === "ios"
-            ? "padding"
-            : undefined
-        }
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
         <ScrollView
           style={styles.scroll}
@@ -307,45 +311,53 @@ export default function EditProfileScreen() {
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          <View style={styles.header}>
-            <View style={styles.headerText}>
-              <Text style={styles.title}>
-                Edit Profile
-              </Text>
-
-              <Text style={styles.subtitle}>
-                Update your personal information.
-              </Text>
-            </View>
-          </View>
-
+          {/* Avatar Section */}
           <View style={styles.avatarSection}>
             <Pressable
               onPress={handleAvatarPress}
               disabled={uploadAvatar.isPending}
               style={styles.avatarWrapper}
             >
-              <Image
-                source={{
-                  uri:
-                    preview ??
-                    "https://placehold.co/200x200/e4e4e7/71717a?text=User",
-                }}
-                style={styles.avatar}
-              />
+              {preview ? (
+                <Image
+                  source={{ uri: preview }}
+                  style={[
+                    styles.avatar,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                />
+              ) : (
+                <View
+                  style={[
+                    styles.avatarFallback,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.avatarInitials, { color: colors.text }]}>
+                    {getInitials(form.fullName, form.username)}
+                  </Text>
+                </View>
+              )}
 
-              <View style={styles.cameraButton}>
+              <View
+                style={[
+                  styles.cameraButton,
+                  {
+                    backgroundColor: accentBg,
+                    borderColor: colors.background,
+                  },
+                ]}
+              >
                 {uploadAvatar.isPending ? (
-                  <LoaderCircle
-                    size={17}
-                    color="#ffffff"
-                  />
+                  <ActivityIndicator size="small" color={accentFg} />
                 ) : (
-                  <Camera
-                    size={17}
-                    strokeWidth={2}
-                    color="#ffffff"
-                  />
+                  <Camera size={16} strokeWidth={2.2} color={accentFg} />
                 )}
               </View>
             </Pressable>
@@ -353,115 +365,145 @@ export default function EditProfileScreen() {
             <Pressable
               onPress={handleAvatarPress}
               disabled={uploadAvatar.isPending}
+              hitSlop={8}
             >
               <Text
                 style={[
                   styles.changePhoto,
-                  uploadAvatar.isPending &&
-                    styles.changePhotoDisabled,
+                  {
+                    color: uploadAvatar.isPending ? colors.textMuted : accentBg,
+                  },
                 ]}
               >
                 {uploadAvatar.isPending
-                  ? "Uploading..."
-                  : "Change Profile Photo"}
+                  ? "Uploading photo..."
+                  : "Change profile photo"}
               </Text>
             </Pressable>
           </View>
 
-          <View style={styles.card}>
-            <Text style={styles.sectionTitle}>
-              Profile Information
+          {/* Profile Info Section */}
+          <View style={styles.section}>
+            <Text style={[styles.sectionLabel, { color: colors.textMuted }]}>
+              PROFILE INFORMATION
             </Text>
 
             <View style={styles.fields}>
               <View style={styles.field}>
-                <Text style={styles.label}>
-                  Full Name
+                <Text style={[styles.label, { color: colors.text }]}>
+                  Full name
                 </Text>
-
                 <TextInput
                   value={form.fullName}
-                  onChangeText={(value) =>
-                    updateField(
-                      "fullName",
-                      value,
-                    )
-                  }
+                  onChangeText={(value) => updateField("fullName", value)}
+                  onFocus={() => setFocusedField("fullName")}
+                  onBlur={() => setFocusedField(null)}
                   placeholder="Enter your full name"
-                  placeholderTextColor="#a1a1aa"
-                  style={styles.input}
+                  placeholderTextColor={colors.textMuted}
+                  style={[
+                    styles.input,
+                    {
+                      backgroundColor: colors.surface,
+                      color: colors.text,
+                      borderColor:
+                        focusedField === "fullName" ? accentBg : colors.border,
+                    },
+                  ]}
                   returnKeyType="next"
-                  editable={
-                    !updateProfile.isPending
-                  }
+                  editable={!updateProfile.isPending}
                 />
               </View>
 
               <View style={styles.field}>
-                <Text style={styles.label}>
+                <Text style={[styles.label, { color: colors.text }]}>
                   Username
                 </Text>
-
-                <View style={styles.inputWrapper}>
+                <View
+                  style={[
+                    styles.inputWrapper,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor:
+                        usernameChanged && usernameAvailable === false
+                          ? colors.danger
+                          : usernameChanged && usernameAvailable === true
+                            ? colors.success
+                            : focusedField === "username"
+                              ? accentBg
+                              : colors.border,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.atPrefix, { color: colors.textMuted }]}>
+                    @
+                  </Text>
                   <TextInput
                     value={form.username}
                     onChangeText={(value) =>
                       updateField(
                         "username",
-                        value.toLowerCase(),
+                        value.replace(/\s+/g, "").toLowerCase(),
                       )
                     }
+                    onFocus={() => setFocusedField("username")}
+                    onBlur={() => setFocusedField(null)}
                     placeholder="Enter your username"
-                    placeholderTextColor="#a1a1aa"
-                    style={styles.inputWithStatus}
+                    placeholderTextColor={colors.textMuted}
+                    style={[styles.inputWithStatus, { color: colors.text }]}
                     autoCapitalize="none"
                     autoCorrect={false}
                     returnKeyType="next"
-                    editable={
-                      !updateProfile.isPending
-                    }
+                    editable={!updateProfile.isPending}
                   />
 
-                  {!checkingUsername &&
-                    form.username.length >= 3 &&
-                    usernameAvailable &&
-                    usernameChanged && (
-                      <Check
-                        size={18}
-                        strokeWidth={2}
-                        color="#16a34a"
-                      />
-                    )}
+                  <View style={styles.statusSlot}>
+                    {usernameChanged && trimmedUsername.length >= 3 ? (
+                      checkingUsername ? (
+                        <ActivityIndicator
+                          size="small"
+                          color={colors.textMuted}
+                        />
+                      ) : usernameAvailable === true ? (
+                        <Check
+                          size={17}
+                          strokeWidth={2.4}
+                          color={colors.success}
+                        />
+                      ) : usernameAvailable === false ? (
+                        <X size={17} strokeWidth={2.4} color={colors.danger} />
+                      ) : null
+                    ) : null}
+                  </View>
                 </View>
 
-                {usernameChanged &&
-                form.username.length >= 3 ? (
+                {usernameChanged && trimmedUsername.length >= 3 ? (
                   <Text
                     style={[
                       styles.usernameStatus,
-                      checkingUsername
-                        ? styles.checking
-                        : usernameAvailable
-                          ? styles.available
-                          : styles.unavailable,
+                      {
+                        color: checkingUsername
+                          ? colors.textMuted
+                          : usernameAvailable
+                            ? colors.success
+                            : colors.danger,
+                      },
                     ]}
                   >
                     {checkingUsername
                       ? "Checking username..."
                       : usernameAvailable
-                        ? "Username available"
-                        : "Username already taken"}
+                        ? "Username is available"
+                        : "Username is already taken"}
                   </Text>
                 ) : null}
               </View>
 
               <View style={styles.field}>
                 <View style={styles.labelRow}>
-                  <Text style={styles.label}>
+                  <Text style={[styles.label, { color: colors.text }]}>
                     Bio
                   </Text>
-
-                  <Text style={styles.counter}>
+                  <Text style={[styles.counter, { color: colors.textMuted }]}>
                     {form.bio.length}/50
                   </Text>
                 </View>
@@ -469,129 +511,110 @@ export default function EditProfileScreen() {
                 <TextInput
                   value={form.bio}
                   onChangeText={(value) =>
-                    updateField(
-                      "bio",
-                      value.slice(0, 50),
-                    )
+                    updateField("bio", value.slice(0, 50))
                   }
+                  onFocus={() => setFocusedField("bio")}
+                  onBlur={() => setFocusedField(null)}
                   placeholder="Tell people a little about yourself"
-                  placeholderTextColor="#a1a1aa"
+                  placeholderTextColor={colors.textMuted}
                   style={[
                     styles.input,
                     styles.bioInput,
+                    {
+                      backgroundColor: colors.surface,
+                      color: colors.text,
+                      borderColor:
+                        focusedField === "bio" ? accentBg : colors.border,
+                    },
                   ]}
                   multiline
                   numberOfLines={3}
                   textAlignVertical="top"
-                  editable={
-                    !updateProfile.isPending
-                  }
+                  editable={!updateProfile.isPending}
                 />
               </View>
             </View>
           </View>
 
-          <View style={styles.card}>
-            <Text style={styles.sectionTitle}>
-              Location
+          {/* Location Section */}
+          <View style={styles.section}>
+            <Text style={[styles.sectionLabel, { color: colors.textMuted }]}>
+              LOCATION
             </Text>
 
             <View style={styles.fields}>
               <View style={styles.field}>
-                <Text style={styles.label}>
-                  City
-                </Text>
-
+                <Text style={[styles.label, { color: colors.text }]}>City</Text>
                 <TextInput
                   value={form.city}
-                  onChangeText={(value) =>
-                    updateField(
-                      "city",
-                      value,
-                    )
-                  }
+                  onChangeText={(value) => updateField("city", value)}
+                  onFocus={() => setFocusedField("city")}
+                  onBlur={() => setFocusedField(null)}
                   placeholder="Enter your city"
-                  placeholderTextColor="#a1a1aa"
-                  style={styles.input}
+                  placeholderTextColor={colors.textMuted}
+                  style={[
+                    styles.input,
+                    {
+                      backgroundColor: colors.surface,
+                      color: colors.text,
+                      borderColor:
+                        focusedField === "city" ? accentBg : colors.border,
+                    },
+                  ]}
                   returnKeyType="next"
-                  editable={
-                    !updateProfile.isPending
-                  }
+                  editable={!updateProfile.isPending}
                 />
               </View>
 
               <View style={styles.field}>
-                <Text style={styles.label}>
+                <Text style={[styles.label, { color: colors.text }]}>
                   Country
                 </Text>
-
                 <TextInput
                   value={form.country}
-                  onChangeText={(value) =>
-                    updateField(
-                      "country",
-                      value,
-                    )
-                  }
+                  onChangeText={(value) => updateField("country", value)}
+                  onFocus={() => setFocusedField("country")}
+                  onBlur={() => setFocusedField(null)}
                   placeholder="Enter your country"
-                  placeholderTextColor="#a1a1aa"
-                  style={styles.input}
+                  placeholderTextColor={colors.textMuted}
+                  style={[
+                    styles.input,
+                    {
+                      backgroundColor: colors.surface,
+                      color: colors.text,
+                      borderColor:
+                        focusedField === "country" ? accentBg : colors.border,
+                    },
+                  ]}
                   returnKeyType="done"
-                  editable={
-                    !updateProfile.isPending
-                  }
+                  editable={!updateProfile.isPending}
                 />
               </View>
             </View>
           </View>
 
+          {/* Save Action */}
           <View style={styles.saveArea}>
             <Pressable
               onPress={handleSave}
-              disabled={
-                !hasProfileChanges ||
-                checkingUsername ||
-                usernameAvailable === false ||
-                updateProfile.isPending ||
-                uploadAvatar.isPending
-              }
+              disabled={!canSave}
               style={({ pressed }) => [
                 styles.saveButton,
-                (!hasProfileChanges ||
-                  checkingUsername ||
-                  usernameAvailable === false ||
-                  updateProfile.isPending ||
-                  uploadAvatar.isPending) &&
-                  styles.saveButtonDisabled,
-                pressed &&
-                  hasProfileChanges &&
-                  !updateProfile.isPending &&
-                  !uploadAvatar.isPending &&
-                  styles.saveButtonPressed,
+                {
+                  backgroundColor: accentBg,
+                  opacity: !canSave ? 0.35 : pressed ? 0.85 : 1,
+                },
               ]}
             >
               {updateProfile.isPending ? (
                 <View style={styles.buttonLoading}>
-                  <LoaderCircle
-                    size={18}
-                    color="#ffffff"
-                  />
-
-                  <Text style={styles.saveButtonText}>
+                  <ActivityIndicator size="small" color={accentFg} />
+                  <Text style={[styles.saveButtonText, { color: accentFg }]}>
                     Saving...
                   </Text>
                 </View>
               ) : (
-                <Text
-                  style={[
-                    styles.saveButtonText,
-                    (!hasProfileChanges ||
-                      checkingUsername ||
-                      usernameAvailable === false ||
-                      uploadAvatar.isPending) &&
-                      styles.saveButtonTextDisabled,
-                  ]}
-                >
+                <Text style={[styles.saveButtonText, { color: accentFg }]}>
                   Save Changes
                 </Text>
               )}
@@ -606,249 +629,191 @@ export default function EditProfileScreen() {
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: "#fafafa",
   },
-
+  topBar: {
+    height: 54,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 16,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  iconBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  topTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+    letterSpacing: -0.2,
+  },
+  topBarSpacer: {
+    width: 36,
+  },
   keyboard: {
     flex: 1,
   },
-
   scroll: {
     flex: 1,
   },
-
   content: {
-    width: "100%",
-    paddingHorizontal: 16,
-    paddingTop: 18,
+    paddingHorizontal: 20,
+    paddingTop: 24,
     paddingBottom: 40,
   },
-
-  header: {
-    marginBottom: 26,
-  },
-
-  headerText: {
-    width: "100%",
-  },
-
-  title: {
-    fontSize: 24,
-    fontWeight: "700",
-    color: "#18181b",
-  },
-
-  subtitle: {
-    marginTop: 3,
-    fontSize: 13,
-    color: "#71717a",
-  },
-
   avatarSection: {
     alignItems: "center",
     marginBottom: 28,
   },
-
   avatarWrapper: {
     position: "relative",
   },
-
   avatar: {
-    width: 112,
-    height: 112,
-    borderRadius: 56,
-    backgroundColor: "#e4e4e7",
-    borderWidth: 4,
-    borderColor: "#ffffff",
+    width: 100,
+    height: 100,
+    borderRadius: 50,
+    borderWidth: 1,
   },
-
-  cameraButton: {
-    position: "absolute",
-    right: 0,
-    bottom: 2,
-    width: 34,
-    height: 34,
+  avatarFallback: {
+    width: 100,
+    height: 100,
+    borderRadius: 50,
+    borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 17,
-    backgroundColor: "#2563eb",
-    borderWidth: 3,
-    borderColor: "#fafafa",
   },
-
+  avatarInitials: {
+    fontSize: 30,
+    fontWeight: "700",
+    letterSpacing: 0.5,
+  },
+  cameraButton: {
+    position: "absolute",
+    right: -2,
+    bottom: 0,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 3,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   changePhoto: {
     marginTop: 12,
     fontSize: 14,
     fontWeight: "600",
-    color: "#2563eb",
   },
-
-  changePhotoDisabled: {
-    color: "#a1a1aa",
+  section: {
+    marginBottom: 24,
   },
-
-  card: {
-    marginBottom: 16,
-    padding: 18,
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
-    borderRadius: 22,
-    backgroundColor: "#ffffff",
-  },
-
-  sectionTitle: {
-    marginBottom: 20,
-    fontSize: 17,
+  sectionLabel: {
+    fontSize: 11,
     fontWeight: "700",
-    color: "#18181b",
+    letterSpacing: 1.4,
+    marginBottom: 14,
   },
-
   fields: {
-    gap: 18,
+    gap: 16,
   },
-
   field: {
-    width: "100%",
+    gap: 7,
   },
-
   labelRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 8,
   },
-
   label: {
-    marginBottom: 8,
     fontSize: 13,
     fontWeight: "600",
-    color: "#27272a",
   },
-
   counter: {
-    fontSize: 11,
-    color: "#a1a1aa",
-  },
-
-  inputWrapper: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 14,
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
-    borderRadius: 14,
-    backgroundColor: "#ffffff",
-  },
-
-  inputWithStatus: {
-    flex: 1,
-    minHeight: 48,
-    fontSize: 14,
-    color: "#18181b",
-  },
-
-  input: {
-    width: "100%",
-    minHeight: 48,
-    paddingHorizontal: 14,
-    borderWidth: 1,
-    borderColor: "#e4e4e7",
-    borderRadius: 14,
-    backgroundColor: "#ffffff",
-    fontSize: 14,
-    color: "#18181b",
-  },
-
-  bioInput: {
-    minHeight: 96,
-    paddingTop: 13,
-    paddingBottom: 13,
-  },
-
-  usernameStatus: {
-    marginTop: 7,
-    marginLeft: 2,
     fontSize: 11,
     fontWeight: "500",
   },
-
-  checking: {
-    color: "#71717a",
+  input: {
+    minHeight: 50,
+    paddingHorizontal: 14,
+    borderWidth: 1,
+    borderRadius: 14,
+    fontSize: 15,
   },
-
-  available: {
-    color: "#16a34a",
+  inputWrapper: {
+    minHeight: 50,
+    flexDirection: "row",
+    alignItems: "center",
+    borderWidth: 1,
+    borderRadius: 14,
   },
-
-  unavailable: {
-    color: "#dc2626",
+  atPrefix: {
+    paddingLeft: 14,
+    fontSize: 15,
+    fontWeight: "600",
   },
-
-  saveArea: {
-    paddingTop: 4,
-    paddingBottom: 30,
+  inputWithStatus: {
+    flex: 1,
+    minHeight: 50,
+    paddingLeft: 3,
+    paddingRight: 8,
+    fontSize: 15,
   },
-
-  saveButton: {
-    minHeight: 52,
+  statusSlot: {
+    width: 38,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 16,
-    backgroundColor: "#2563eb",
   },
-
-  saveButtonDisabled: {
-    backgroundColor: "#e4e4e7",
+  bioInput: {
+    minHeight: 92,
+    paddingTop: 12,
+    paddingBottom: 12,
   },
-
-  saveButtonPressed: {
-    opacity: 0.85,
+  usernameStatus: {
+    fontSize: 12,
+    fontWeight: "500",
   },
-
+  saveArea: {
+    paddingTop: 6,
+  },
+  saveButton: {
+    height: 52,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   saveButtonText: {
     fontSize: 15,
     fontWeight: "700",
-    color: "#ffffff",
   },
-
-  saveButtonTextDisabled: {
-    color: "#a1a1aa",
-  },
-
   buttonLoading: {
     flexDirection: "row",
     alignItems: "center",
     gap: 9,
   },
-
   loading: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
   },
-
   loadingText: {
     marginTop: 10,
     fontSize: 13,
-    color: "#71717a",
   },
-
   errorText: {
     fontSize: 14,
-    color: "#71717a",
   },
-
   backButtonSmall: {
     marginTop: 16,
     paddingHorizontal: 18,
     paddingVertical: 10,
     borderRadius: 12,
-    backgroundColor: "#f4f4f5",
+    borderWidth: StyleSheet.hairlineWidth,
   },
-
   backButtonSmallText: {
     fontSize: 13,
     fontWeight: "600",
-    color: "#18181b",
   },
 });
